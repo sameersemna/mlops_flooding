@@ -1,5 +1,5 @@
 # Berlin Basement Flooding Alert System
-**Team: TBD**
+**Team: **
 
 
 The objective of this project is to build a system that analyzes weather and
@@ -22,11 +22,11 @@ locations
 Resources to refer to:
 ## Data
 [DWD Precipitation Data](https://www.dwd.de/EN/ourservices/cdc/cdc.html?nn=495490&lsbId=646268)
-![DWD Weather Grid Coverage for Berlin Area](documentation/images/dwd_grid_berlin.png)
+![DWD Weather Grid Coverage for Berlin Area](references/images/dwd_grid_berlin.png)
 *Figure: DWD RADOLAN precipitation grid coverage showing Berlin metropolitan area.*
 
 [Berlin Groundwater Measurements](https://daten.berlin.de/datensaetze/wasserportal-berlin)
-![DWD Weather Grid Coverage for Berlin Area](documentation/images/groundwater_station_locations.png)
+![DWD Weather Grid Coverage for Berlin Area](references/images/groundwater_station_locations.png)
 *Figure: Distribution of groundwater monitoring stations across Berlin.*
 
 
@@ -59,7 +59,7 @@ Resources to refer to:
 - [Berlin Wasserportal API](https://wasserportal.berlin.de/download/wasserportal_berlin_getting_data.pdf)
 - [DWD Data set description](https://opendata.dwd.de/climate_environment/CDC/grids_germany/daily/radolan/recent/bin/DESCRIPTION_gridsgermany-daily-radolan-recent-bin_en.pdf)
 - [Radolan Data Standard](https://www.dwd.de/DE/leistungen/radolan/radolan.html)
-- [Wradlib Documentation](https://docs.wradlib.org/en/2.0.0/generated/wradlib.georef.rect.get_radolan_grid.html)
+- [Wradlib references](https://docs.wradlib.org/en/2.0.0/generated/wradlib.georef.rect.get_radolan_grid.html)
 
 
 # Legal Disclaimer
@@ -72,8 +72,3 @@ This repository documents a machine learning project developed as part of a Data
 - German Weather Service (DWD)
 - Berlin Senate Department for the Environment, Mobility, Consumer and Climate Protection
 - Local emergency services
-
-
-
-# License
-This project is licensed under the MIT License - see the LICENSE file for details.
