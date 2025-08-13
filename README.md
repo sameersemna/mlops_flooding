@@ -1,53 +1,79 @@
-Project Name
-==============================
+# Berlin Basement Flooding Alert System
+**Team: TBD**
 
-This project is a starting Pack for MLOps projects based on the subject "movie_recommandation". It's not perfect so feel free to make some modifications on it.
 
-Project Organization
-------------
+The objective of this project is to build a system that analyzes weather and
+groundwater time series in Berlin to flag potential basement flooding risks.
+Users receive alerts to take preemptive action (e.g. remove valuables or
+equipment from basements).
 
-    ├── LICENSE
-    ├── README.md          <- The top-level README for developers using this project.
-    ├── data
-    │   ├── external       <- Data from third party sources.
-    │   ├── interim        <- Intermediate data that has been transformed.
-    │   ├── processed      <- The final, canonical data sets for modeling.
-    │   └── raw            <- The original, immutable data dump.
-    │
-    ├── logs               <- Logs from training and predicting
-    │
-    ├── models             <- Trained and serialized models, model predictions, or model summaries
-    │
-    ├── notebooks          <- Jupyter notebooks. Naming convention is a number (for ordering),
-    │                         the creator's initials, and a short `-` delimited description, e.g.
-    │                         `1.0-jqp-initial-data-exploration`.
-    │
-    ├── references         <- Data dictionaries, manuals, and all other explanatory materials.
-    │
-    ├── reports            <- Generated analysis as HTML, PDF, LaTeX, etc.
-    │   └── figures        <- Generated graphics and figures to be used in reporting
-    │
-    ├── requirements.txt   <- The requirements file for reproducing the analysis environment, e.g.
-    │                         generated with `pip freeze > requirements.txt`
-    │
-    ├── src                <- Source code for use in this project.
-    │   ├── __init__.py    <- Makes src a Python module
-    │   │
-    │   ├── data           <- Scripts to download or generate data
-    │   │   └── make_dataset.py
-    │   │
-    │   ├── features       <- Scripts to turn raw data into features for modeling
-    │   │   └── build_features.py
-    │   │
-    │   ├── models         <- Scripts to train models and then use trained models to make
-    │   │   │                 predictions
-    │   │   ├── predict_model.py
-    │   │   └── train_model.py
-    │   │
-    │   ├── visualization  <- Scripts to create exploratory and results oriented visualizations
-    │   │   └── visualize.py
-    │   └── config         <- Describe the parameters used in train_model.py and predict_model.py
+The first dataset provides daily precipitation levels on a 1km grid. Hourly
+precipitation levels at 5 weather stations in Berlin are also available.
+The second dataset provides daily groundwater measurements at 892 stations in
+Berlin.
 
---------
+This project is part of a [DataScientest](https://datascientest.com/) Machine Learning Engineering training.
 
-<p><small>Project based on the <a target="_blank" href="https://drivendata.github.io/cookiecutter-data-science/">cookiecutter data science project template</a>. #cookiecutterdatascience</small></p>
+## Specific aspects of the project
+- continuous ingestion of new data via APIs
+- creating a model to predict from time series data for multiple user
+locations
+- deploying a deep learning model in production
+Resources to refer to:
+## Data
+[DWD Precipitation Data](https://www.dwd.de/EN/ourservices/cdc/cdc.html?nn=495490&lsbId=646268)
+![DWD Weather Grid Coverage for Berlin Area](documentation/images/dwd_grid_berlin.png)
+*Figure: DWD RADOLAN precipitation grid coverage showing Berlin metropolitan area.*
+
+[Berlin Groundwater Measurements](https://daten.berlin.de/datensaetze/wasserportal-berlin)
+![DWD Weather Grid Coverage for Berlin Area](documentation/images/groundwater_station_locations.png)
+*Figure: Distribution of groundwater monitoring stations across Berlin.*
+
+
+## Technical Approach
+
+- apply unsupervised time series models (e.g. Isolation Forest, Autoencoders, or LSTM-based forecasting with residual anomaly scoring)
+- combine multiple signals (precipitation, water level trends, seasonality) to detect local anomalies
+- possibly incorporate geospatial data (elevation, building proximity to waterways) to personalize risk detection
+
+##  Roadmap
+
+### Phase One
+- Data ingestion:
+    - get the necessary data from Wasserportal Berlin and DWD
+    - build a data ingestion pipeline
+- Data Inspection: 
+    - explore correlation of the temporal data
+    - visualize time series, 
+    - inspect for noise and missing data
+    - explore link between groundwater level and precipitation
+### Phase Two
+- train a first model
+- train a deep learning model with GPUs
+### Phase Three
+- scaling, containerization
+- automized experiment tracking
+- deployment
+
+# Bibliography
+- [Berlin Wasserportal API](https://wasserportal.berlin.de/download/wasserportal_berlin_getting_data.pdf)
+- [DWD Data set description](https://opendata.dwd.de/climate_environment/CDC/grids_germany/daily/radolan/recent/bin/DESCRIPTION_gridsgermany-daily-radolan-recent-bin_en.pdf)
+- [Radolan Data Standard](https://www.dwd.de/DE/leistungen/radolan/radolan.html)
+- [Wradlib Documentation](https://docs.wradlib.org/en/2.0.0/generated/wradlib.georef.rect.get_radolan_grid.html)
+
+
+# Legal Disclaimer
+
+**IMPORTANT: This is an educational project only.**
+
+This repository documents a machine learning project developed as part of a DataScientest training program. It is **NOT** intended to provide a functional flood warning system or emergency alert service. It has not undergone the rigorous testing, validation, and certification required for critical infrastructure applications.
+
+**For actual flood warnings and emergency information, please consult official sources such as:**
+- German Weather Service (DWD)
+- Berlin Senate Department for the Environment, Mobility, Consumer and Climate Protection
+- Local emergency services
+
+
+
+# License
+This project is licensed under the MIT License - see the LICENSE file for details.
