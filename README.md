@@ -72,3 +72,12 @@ This repository documents a machine learning project developed as part of a Data
 - German Weather Service (DWD)
 - Berlin Senate Department for the Environment, Mobility, Consumer and Climate Protection
 - Local emergency services
+
+
+# DOCKER
+
+docker-compose up --build
+
+Your Streamlit frontend will be accessible at `http://localhost:8501`, and the FastAPI backend will be at `http://localhost:8000`. The Streamlit app is configured to use the internal Docker service name `backend` to communicate with the FastAPI API, ensuring smooth communication within the Docker network.
+
+FastAPI docs: http://localhost:8000/redoc
