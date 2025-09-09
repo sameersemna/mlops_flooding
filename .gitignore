@@ -87,3 +87,11 @@ target/
 
 # Mypy cache
 .mypy_cache/
+
+*.zip
+*.parquet
+*.keras
+*.h5
+*.pkl
+
+NOTES.md
