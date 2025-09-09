@@ -15,6 +15,12 @@ DB_USER = os.getenv("DB_USER", "root")
 DB_PASSWORD = os.getenv("DB_PASSWORD", "mysecretpassword")
 DB_NAME = os.getenv("DB_NAME", "mydatabase")
 
+RESPONSE = {
+    "csv": {
+        "success": "CSV data uploaded and saved successfully."
+    }
+}
+
 def get_db_connection():
     """Establishes and returns a database connection."""
     return mysql.connector.connect(
@@ -104,7 +110,7 @@ async def upload_csv(file: UploadFile = File(...)):
         timestamp = now.strftime("%Y-%m-%d %H:%M:%S")
         
         return {
-            "message": "CSV data uploaded and saved successfully.",
+            "message": RESPONSE['csv']['success'],
             "timestamp": timestamp
         }
         
