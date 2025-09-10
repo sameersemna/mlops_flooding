@@ -94,4 +94,4 @@ target/
 *.h5
 *.pkl
 
-NOTES.md
+NOTES*.md

@@ -1,0 +1,51 @@
+services:
+  db:
+    image: mysql:8.0
+    container_name: mysql-db
+    environment:
+      MYSQL_ROOT_PASSWORD: mlops_password
+      MYSQL_DATABASE: mlops_database
+    volumes:
+      - mysql-data:/var/lib/mysql
+    networks:
+      - mlops-network
+
+  backend:
+    build:
+      context: .
+      dockerfile: fastapi.Dockerfile
+    container_name: fastapi-backend
+    ports:
+      - "8000:8000"
+    environment:
+      DB_HOST: db
+      DB_USER: root
+      DB_PASSWORD: mlops_password
+      DB_NAME: mlops_database
+    depends_on:
+      - db
+    volumes:
+      - ./src:/app
+    networks:
+      - mlops-network
+
+  frontend:
+    build:
+      context: .
+      dockerfile: streamlit.Dockerfile
+    container_name: streamlit-frontend
+    ports:
+      - "8501:8501"
+    depends_on:
+      - backend
+    volumes:
+      - ./src/fe:/app
+    networks:
+      - mlops-network
+
+networks:
+  mlops-network:
+    driver: bridge
+
+volumes:
+  mysql-data:
