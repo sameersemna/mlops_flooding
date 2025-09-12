@@ -9,6 +9,8 @@ services:
       - mysql-data:/var/lib/mysql
     networks:
       - mlops-network
+    ports:
+      - "3306:3306"   # expose MySQL for local development
 
   backend:
     build:
@@ -49,3 +51,4 @@ networks:
 
 volumes:
   mysql-data:
+   name: mysql-data

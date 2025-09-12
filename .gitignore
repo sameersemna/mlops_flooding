@@ -57,7 +57,7 @@ docs/_build/
 target/
 
 # DotEnv configuration
-.env
+#.env
 
 # Database
 *.db
@@ -95,3 +95,10 @@ target/
 *.pkl
 
 NOTES*.md
+
+
+# local test files
+docker-compose-ai-env.yml
+docker-compose-ai.yml  
+docker-compose-backup.yml
+requirements_adili.txt
