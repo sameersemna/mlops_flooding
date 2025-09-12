@@ -11,5 +11,5 @@ pyarrow==21.0.0
 pytest==8.4.2
 utm==0.8.1
 wradlib==2.4.0
-xarray==2025.9.0
+xarray
 zarr==3.1.2
