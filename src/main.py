@@ -1,4 +1,3 @@
-import os
 import io
 import pandas as pd
 import mysql.connector
@@ -6,20 +5,10 @@ from fastapi import FastAPI, UploadFile, File
 from pydantic import BaseModel
 import datetime
 
+from src.constants import DB_HOST, DB_NAME, DB_PASSWORD, DB_USER, RESPONSE
+
 # FastAPI App initialization
 app = FastAPI()
-
-# Database connection details from environment variables
-DB_HOST = os.getenv("DB_HOST", "localhost")
-DB_USER = os.getenv("DB_USER", "root")
-DB_PASSWORD = os.getenv("DB_PASSWORD", "mysecretpassword")
-DB_NAME = os.getenv("DB_NAME", "mydatabase")
-
-RESPONSE = {
-    "csv": {
-        "success": "CSV data uploaded and saved successfully."
-    }
-}
 
 def get_db_connection():
     """Establishes and returns a database connection."""
