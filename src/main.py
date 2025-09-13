@@ -87,32 +87,35 @@ async def upload_csv(file: UploadFile = File(...)):
         # Read the uploaded file into a BytesIO buffer
         contents = await file.read()
         file_buffer = io.BytesIO(contents)
-        
+
         # Read the CSV file using pandas
         df = pd.read_csv(file_buffer)
-        
+
         conn = get_db_connection()
         cursor = conn.cursor()
-        
+
+        # Clear existing data, added by Adili
+        cursor.execute("TRUNCATE TABLE posts")
+
         # Prepare the SQL query for inserting data
         sql = "INSERT INTO posts (title, content, author) VALUES (%s, %s, %s)"
-        
+
         # Iterate over DataFrame rows and insert into database
         for index, row in df.iterrows():
             values = (row['title'], row['content'], row['author'])
             cursor.execute(sql, values)
-            
+
         conn.commit()
         cursor.close()
         conn.close()
 
         now = datetime.datetime.now()
         timestamp = now.strftime("%Y-%m-%d %H:%M:%S")
-        
+
         return {
             "message": RESPONSE['csv']['success'],
             "timestamp": timestamp
         }
-        
+
     except Exception as e:
         return {"error": f"An error occurred: {e}"}
