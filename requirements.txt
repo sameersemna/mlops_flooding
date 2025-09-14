@@ -23,6 +23,7 @@ scipy==1.16.2
 seaborn==0.13.2
 shapely==2.1.1
 sqlalchemy==2.0.43
+statsmodels==0.14.5
 utm==0.8.1
 uvicorn==0.30.1
 wradlib==2.4.0
