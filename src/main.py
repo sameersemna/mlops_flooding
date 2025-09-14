@@ -5,7 +5,7 @@ from fastapi import FastAPI, UploadFile, File
 from pydantic import BaseModel
 import datetime
 
-from src.constants import DB_HOST, DB_NAME, DB_PASSWORD, DB_USER, RESPONSE
+from constants import DB_HOST, DB_NAME, DB_PASSWORD, DB_USER, RESPONSE
 
 # FastAPI App initialization
 app = FastAPI()
