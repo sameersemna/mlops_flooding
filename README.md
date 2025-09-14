@@ -74,8 +74,17 @@ This repository documents a machine learning project developed as part of a Data
 - Local emergency services
 
 
-# DOCKER
+# Installation
+conda create -n mlops python=3.11 pip
+conda activate mlops
 
+# Packages necessary for the Development environment
+pip install -r ./requirements_dev.txt
+
+# Packages necessary for Project functions, BE API and Jupyter notebooks
+pip install -r ./requirements.txt
+
+# DOCKER (Python 3.11)
 docker-compose up --build
 
 Your Streamlit frontend will be accessible at `http://localhost:8501`, and the FastAPI backend will be at `http://localhost:8000`. The Streamlit app is configured to use the internal Docker service name `backend` to communicate with the FastAPI API, ensuring smooth communication within the Docker network.
