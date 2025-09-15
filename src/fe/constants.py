@@ -9,6 +9,9 @@ DB_USER = os.getenv("DB_USER", "root")
 DB_PASSWORD = os.getenv("DB_PASSWORD", "mysecretpassword")
 DB_NAME = os.getenv("DB_NAME", "mydatabase")
 
+# Build SQLAlchemy connection string
+DATABASE_URL = f"mysql+mysqlconnector://{DB_USER}:{DB_PASSWORD}@{DB_HOST}/{DB_NAME}"
+
 BACKEND_URL = "http://backend:8000" # FastAPI backend URL (service name in Docker Compose)
 TITLE = "Jul25 B MLOPS Flooding"
 

@@ -6,7 +6,7 @@ from pydantic import BaseModel
 import datetime
 
 from fe.constants import DB_HOST, DB_NAME, DB_PASSWORD, DB_USER, RESPONSE, DATE_START, DATE_END, SQL_TABLE_LIMIT_DEFAULT
-from data.make_dataset import fetch_wasserportal
+from data.make_dataset import fetch_wasserportal, update_precip, update_wasserportal
 
 # FastAPI App initialization
 app = FastAPI()
@@ -58,11 +58,16 @@ def update_db():
     """Fetches Data from API and updates DB."""
     try:
         fetched_wasserportal = fetch_wasserportal()
+        updated_wasserportal = update_wasserportal(fetched_wasserportal['file'], STATION_ID=100)
+        PRECIP_ZARR_PATH = '../data/dwd/processed/radolan_berlin_' + DATE_START + '_' + DATE_END + '.zarr'
+        updated_precip = update_precip(PRECIP_ZARR_PATH)
 
         now = datetime.datetime.now()
         timestamp = now.strftime("%Y-%m-%d %H:%M:%S")
         return {
             "fetched_wasserportal": fetched_wasserportal,
+            "updated_wasserportal": updated_wasserportal,
+            "updated_precip": updated_precip,
             "updated": True,
             "timestamp": timestamp
         }
