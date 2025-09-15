@@ -5,7 +5,8 @@ from fastapi import FastAPI, UploadFile, File
 from pydantic import BaseModel
 import datetime
 
-from constants import DB_HOST, DB_NAME, DB_PASSWORD, DB_USER, RESPONSE
+from fe.constants import DB_HOST, DB_NAME, DB_PASSWORD, DB_USER, RESPONSE, DATE_START, DATE_END, SQL_TABLE_LIMIT_DEFAULT
+from data.make_dataset import fetch_wasserportal
 
 # FastAPI App initialization
 app = FastAPI()
@@ -52,13 +53,29 @@ def read_root():
         "timestamp": timestamp
     }
 
-@app.get("/posts")
-def get_posts():
+@app.get("/update_db")
+def update_db():
+    """Fetches Data from API and updates DB."""
+    try:
+        fetched_wasserportal = fetch_wasserportal()
+
+        now = datetime.datetime.now()
+        timestamp = now.strftime("%Y-%m-%d %H:%M:%S")
+        return {
+            "fetched_wasserportal": fetched_wasserportal,
+            "updated": True,
+            "timestamp": timestamp
+        }
+    except Exception as e:
+        return {"error": f"An error occurred: {e}"}
+
+@app.get("/show_table")
+def show_table(table = 'posts', limit = SQL_TABLE_LIMIT_DEFAULT):
     """Retrieves all posts from the database."""
     try:
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
-        cursor.execute("SELECT * FROM posts")
+        cursor.execute(f"SELECT * FROM {table} LIMIT {limit}")
         posts = cursor.fetchall()
         cursor.close()
         conn.close()
