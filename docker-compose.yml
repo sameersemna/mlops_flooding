@@ -28,6 +28,7 @@ services:
       - db
     volumes:
       - ./src:/app
+      - ./data:/data
     networks:
       - mlops-network
 
@@ -42,6 +43,7 @@ services:
       - backend
     volumes:
       - ./src/fe:/app
+      - ./data:/data
     networks:
       - mlops-network
 

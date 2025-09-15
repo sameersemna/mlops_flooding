@@ -78,7 +78,12 @@ if page == pages[1]:
             with st.spinner('Fetching API data...'):
                 response = requests.get(f"{BACKEND_URL}/update_db")              
 
-            st.json(response.json())
+            json_response = response.json()
+            st.json(json_response)
+            
+            fetched_wasserportal = pd.read_parquet(f"{json_response['fetched_wasserportal']['file']}")
+            st.markdown(f"\n**{json_response['fetched_wasserportal']['file']}**\n")
+            st.dataframe(fetched_wasserportal.head())
                 
         except requests.exceptions.RequestException as e:
             st.error(f"Failed to connect to the backend: {e}")

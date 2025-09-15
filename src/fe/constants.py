@@ -1,5 +1,8 @@
 import os
 
+DIR_FE = os.path.dirname(os.path.abspath(__file__))
+DIR_SRC = os.path.join(DIR_FE, '..')
+
 # Database connection details from environment variables
 DB_HOST = os.getenv("DB_HOST", "localhost")
 DB_USER = os.getenv("DB_USER", "root")
@@ -26,3 +29,9 @@ DATE_START = '2022-01-01'
 DATE_END = '2025-04-30'
 
 SQL_TABLE_LIMIT_DEFAULT = 1000
+
+API_URLS = {
+    "surface": "https://wasserportal.berlin.de/start.php?anzeige=tabelle_ow&messanzeige=ms_ow_berlin",
+    "soil": "https://wasserportal.berlin.de/start.php?anzeige=tabelle_bw&messanzeige=ms_bw_berlin",
+    "groundwater": "https://wasserportal.berlin.de/start.php?anzeige=tabelle_gw&messanzeige=ms_gw_berlin"
+}
