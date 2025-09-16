@@ -3,7 +3,11 @@ from fastapi.testclient import TestClient
 from unittest import mock
 import os
 import sys
-from src.constants import RESPONSE
+
+current_dir = os.path.dirname(os.path.abspath(__file__))
+sys.path.append(current_dir)
+
+from fe.constants import RESPONSE
 
 # Ensure the parent directory is in the path to find the main module
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../src")))
@@ -39,9 +43,11 @@ def mock_db_connection():
 
 def test_read_posts(mock_db_connection):
     """
-    Tests the /posts endpoint to ensure it returns posts from the database.
+    Tests the /show_table endpoint to ensure it returns posts from the database.
     It mocks the database call to return a predictable set of records.
     """
+    table = 'posts'
+    limit = 10
     # Assert that the JSON response matches our expected mock data
     expected_response = [
         {"title": "Test Title 1", "content": "Test Content 1", "author": "Test Author 1"},
@@ -50,8 +56,8 @@ def test_read_posts(mock_db_connection):
     # Configure the mock cursor to return a fake row from the database
     mock_db_connection.fetchall.return_value = expected_response
 
-    # Make a GET request to the /posts endpoint using the test client
-    response = client.get("/posts")
+    # Make a GET request to the /show_table endpoint using the test client
+    response = client.get("/show_table", params={"table": table, "limit": limit})
 
     # Assert that the response status code is 200 OK
     assert response.status_code == 200
@@ -59,7 +65,7 @@ def test_read_posts(mock_db_connection):
     assert response.json() == expected_response
 
     # Verify that the database cursor's execute method was called
-    mock_db_connection.execute.assert_called_with('SELECT * FROM posts')
+    mock_db_connection.execute.assert_called_with(f"SELECT * FROM {table} LIMIT {limit}")
 
 
 def test_upload_csv(mock_db_connection):

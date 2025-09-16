@@ -1,10 +1,12 @@
 import streamlit as st
 import requests
 import pandas as pd
-import io
+# import io
+# import sys
+# sys.path.append("..")
+# sys.path.append('../src')
 
-BACKEND_URL = "http://backend:8000" # FastAPI backend URL (service name in Docker Compose)
-TITLE = "Jul25 B MLOPS Flooding"
+from constants import BACKEND_URL, DATA_TABLES, SQL_TABLE_LIMIT_DEFAULT, TITLE
 
 st.set_page_config(
     page_title=TITLE,
@@ -12,56 +14,103 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
+# ---- Streamlit specific code ----
 st.title(TITLE)
-st.markdown(
-    """
-    This application demonstrates a three-tier architecture using Docker Compose:
-    - **MySQL** database for data storage.
-    - **FastAPI** backend for data retrieval and processing.
-    - **Streamlit** frontend for a user interface.
-    """
-)
+st.sidebar.title("Table of contents")
+pages = [
+    "Intro", 
+    "Data", 
+    "Vizualization", 
+    "Modelling",
+    "Test"
+]
+page = st.sidebar.radio("Go to", pages)
 
-st.header("Upload CSV to Database")
-uploaded_file = st.file_uploader("Choose a CSV file", type="csv")
 
-if uploaded_file is not None:
-    # To convert to a bytes-like object for the request
-    file_bytes = uploaded_file.read()
-    files = {'file': (uploaded_file.name, file_bytes, uploaded_file.type)}
-    
-    try:
-        with st.spinner('Uploading and processing...'):
-            response = requests.post(f"{BACKEND_URL}/upload-csv", files=files)
-            
-        if response.status_code == 200:
-            st.success("CSV file successfully uploaded and data saved!")
-        else:
-            st.error(f"Error uploading file. Status code: {response.status_code}")
-        st.json(response.json())
-            
-    except requests.exceptions.RequestException as e:
-        st.error(f"Failed to connect to the backend: {e}")
+# --- Page 1 ---
+if page == pages[0]:
+    st.title(TITLE)
+    st.markdown(
+        """
+        This application demonstrates a three-tier architecture using Docker Compose:
+        - **MySQL** database for data storage.
+        - **FastAPI** backend for data retrieval and processing.
+        - **Streamlit** frontend for a user interface.
+        """
+    )
 
-st.divider()
+# --- Page 2 ---
+if page == pages[1]:
+    st.header("Data")
+    st.title("Current Tables from Database")
 
-st.header("Current Posts from Database")
+    selected_table = st.selectbox(
+            "Choose a Table:", DATA_TABLES,
+            format_func=lambda x: f"{DATA_TABLES.get(x)} ({x})")
+    selected_table_limit = st.number_input("Enter number of rows", value=SQL_TABLE_LIMIT_DEFAULT)
 
-if st.button("Refresh Posts"):
-    try:
-        with st.spinner('Fetching posts...'):
-            response = requests.get(f"{BACKEND_URL}/posts")
-            
-        if response.status_code == 200:
-            posts = response.json()
-            if posts:
-                df = pd.DataFrame(posts)
-                st.dataframe(df)
+    if selected_table and st.button("Get Table"):
+        try:
+            with st.spinner('Fetching table...'):
+                response = requests.get(f"{BACKEND_URL}/show_table", {
+                    "table": selected_table,
+                    "limit": selected_table_limit
+                })
+                
+            if response.status_code == 200:
+                table_data = response.json()
+                if table_data:
+                    df = pd.DataFrame(table_data)
+                    st.dataframe(df)
+                else:
+                    st.info("No posts found in the database. Upload a CSV file above.")
             else:
-                st.info("No posts found in the database. Upload a CSV file above.")
-        else:
-            st.error(f"Error fetching posts. Status code: {response.status_code}")
-            st.json(response.json())
+                st.error(f"Error fetching posts. Status code: {response.status_code}")
+                st.json(response.json())
+                
+        except requests.exceptions.RequestException as e:
+            st.error(f"Failed to connect to the backend: {e}")
+    st.divider()
+
+    st.title("Update Database from APIs")
+    if st.button("Update Data"):
+        try:
+            with st.spinner('Fetching API data...'):
+                response = requests.get(f"{BACKEND_URL}/update_db")              
+
+            json_response = response.json()
+            st.json(json_response)
             
-    except requests.exceptions.RequestException as e:
-        st.error(f"Failed to connect to the backend: {e}")
+            fetched_wasserportal = pd.read_parquet(f"{json_response['fetched_wasserportal']['file']}")
+            st.markdown(f"\n**{json_response['fetched_wasserportal']['file']}**\n")
+            st.dataframe(fetched_wasserportal.head())
+                
+        except requests.exceptions.RequestException as e:
+            st.error(f"Failed to connect to the backend: {e}")
+
+
+# --- Page 5 ---
+if page == pages[4]:
+    st.header("Test")
+    st.title("Upload CSV to Database")
+    uploaded_file = st.file_uploader("Choose a CSV file", type="csv")
+
+    if uploaded_file is not None:
+        # To convert to a bytes-like object for the request
+        file_bytes = uploaded_file.read()
+        files = {'file': (uploaded_file.name, file_bytes, uploaded_file.type)}
+        
+        try:
+            with st.spinner('Uploading and processing...'):
+                response = requests.post(f"{BACKEND_URL}/upload-csv", files=files)
+                
+            if response.status_code == 200:
+                st.success("CSV file successfully uploaded and data saved!")
+            else:
+                st.error(f"Error uploading file. Status code: {response.status_code}")
+            st.json(response.json())
+                
+        except requests.exceptions.RequestException as e:
+            st.error(f"Failed to connect to the backend: {e}")
+
+    st.divider()
