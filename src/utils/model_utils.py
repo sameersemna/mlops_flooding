@@ -8,6 +8,9 @@ from datetime import timedelta
 import matplotlib.pyplot as plt
 import os
 from sqlalchemy import create_engine, text
+from data.make_dataset import get_engine
+
+# from fe.constants import DB_HOST, DB_NAME, DB_PASSWORD, DB_USER, DATABASE_URL
 
 # --------------------------
 # CONFIGURATION
@@ -22,22 +25,17 @@ PREDICTION_HORIZON = 7  # Predict next 7 days
 # DATABASE CONNECTION
 # --------------------------
 
-DB_HOST = os.getenv("DB_HOST", os.getenv("LOCAL_DB_HOST", "localhost"))
-DB_USER = os.getenv("DB_USER", "root")
-DB_PASSWORD = os.getenv("DB_PASSWORD", "mlops_password")
-DB_NAME = os.getenv("DB_NAME", "mlops_database")
+# DATABASE_URL = f"mysql+mysqlconnector://{DB_USER}:{DB_PASSWORD}@{DB_HOST}/{DB_NAME}"
+# engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+# try:
+#     with engine.connect() as conn:
+#         result = conn.execute(text("SELECT 1"))
+#         print("✅ Connected to MySQL, test query result:", result.scalar())
+# except Exception as e:
+#     print("❌ Connection failed:", e)
+# print(engine)
 
-DATABASE_URL = f"mysql+mysqlconnector://{DB_USER}:{DB_PASSWORD}@{DB_HOST}/{DB_NAME}"
-engine = create_engine(DATABASE_URL, pool_pre_ping=True)
-
-try:
-    with engine.connect() as conn:
-        result = conn.execute(text("SELECT 1"))
-        print("✅ Connected to MySQL, test query result:", result.scalar())
-except Exception as e:
-    print("❌ Connection failed:", e)
-
-print(engine)
+engine, _ = get_engine()
 
 #--------------------------------------------------------------------------#
 
@@ -120,7 +118,7 @@ def training(X, y, test_size=0.2):
         X,
         y,
         test_size=test_size,
-        shuffle=False  # no shuffle for time series!
+        # shuffle=False  # no shuffle for time series!
     )
 
     print("Training multi-output XGBoost model...")
@@ -141,33 +139,30 @@ def training(X, y, test_size=0.2):
 def get_precip_coords_for_station(station_id):
     """
     Returns the closest precipitation grid coordinates (latitude, longitude) for a given station.
-
-    Args:
-        station_id (str): The ID of the station.
-
-    Returns:
-        tuple: (closest_lat, closest_lon) coordinates from the precipitation grid.
     """
-    lat, lon = pd.read_sql(
-        f"SELECT lat,lon FROM station_meta WHERE station = '{station_id}' ",
+    station_row = pd.read_sql(
+        f"SELECT lat, lon FROM stations_meta WHERE ID = '{station_id}'",
         engine)
-    lat_grid, lon_grid = pd.read_sql(f"SELECT lat, lon FROM precip_table",
-                                     engine)
+    lat = station_row['lat'].iloc[0]
+    lon = station_row['lon'].iloc[0]
+
+    precip_grid = pd.read_sql("SELECT lat, lon FROM precip_table", engine)
     # Find the closest lat/lon combination from the SQL table
-    dist = np.sqrt((lat_grid['lat'] - lat.iloc[0])**2 +
-                   (lon_grid['lon'] - lon.iloc[0])**2)
+    dist = np.sqrt((precip_grid['lat'] - lat)**2 +
+                   (precip_grid['lon'] - lon)**2)
     min_idx = dist.idxmin()
-    closest_lat = lat_grid.loc[min_idx, 'lat']
-    closest_lon = lon_grid.loc[min_idx, 'lon']
+    closest_lat = precip_grid.loc[min_idx, 'lat']
+    closest_lon = precip_grid.loc[min_idx, 'lon']
     return closest_lat, closest_lon
 
 
 def load_training_data(station_ids, start_date, end_date):
     """
     Loads groundwater level and precipitation data for multiple stations and date range.
+    Ensures columns have correct formats: value and precipitation as float, station as int.
     Parameters
     ----------
-    station_ids : list of str
+    station_ids : list of str or int
         List of identifiers for the groundwater stations.
     start_date : str or datetime-like
         Start date (inclusive) for data retrieval in 'YYYY-MM-DD' format.
@@ -179,10 +174,6 @@ def load_training_data(station_ids, start_date, end_date):
         DataFrame containing groundwater levels indexed by date with station column.
     precip_df : pandas.DataFrame
         DataFrame containing precipitation values indexed by date with station column.
-    Notes
-    -----
-    Data from all stations is concatenated. Only dates present in both groundwater 
-    and precipitation datasets are returned for each station.
     """
     all_gw_data = []
     all_precip_data = []
@@ -194,16 +185,18 @@ def load_training_data(station_ids, start_date, end_date):
             engine,
             parse_dates=['date'])
         gw_df.set_index('date', inplace=True)
-        gw_df['station'] = station_id
+        gw_df['value'] = gw_df['value'].astype(float)
+        gw_df['station'] = int(station_id)
 
         # Load precipitation for this station
         lat, lon = get_precip_coords_for_station(station_id)
         precip_df = pd.read_sql(
-            f"SELECT date, value FROM precip_table WHERE lat = '{lat}' AND lon = '{lon}' AND date BETWEEN '{start_date}' AND '{end_date}'",
+            f"SELECT date, precipitation FROM precip_table WHERE ABS(lat - '{lat}') < 0.0001 AND ABS(lon - '{lon}') < 0.0001  AND date BETWEEN '{start_date}' AND '{end_date}'",
             engine,
             parse_dates=['date'])
         precip_df.set_index('date', inplace=True)
-        precip_df['station'] = station_id
+        precip_df['precipitation'] = precip_df['precipitation'].astype(float)
+        precip_df['station'] = int(station_id)
 
         # Get intersection of dates in both DataFrames for this station
         common_dates = gw_df.index.intersection(precip_df.index)
@@ -283,8 +276,9 @@ def build_features(gw_df, precip_df):
 
             for day in range(1, PREDICTION_HORIZON + 1):
                 if t + day < len(station_gw):
-                    target_val = station_gw.iloc[t + day]
-                    if pd.notnull(target_val):
+                    target_val = station_gw.iloc[t + day].values[0]
+                    if pd.notnull(
+                            target_val):  # Check if target_val is a number
                         target_vector.append(target_val)
                     else:
                         valid_targets = False
@@ -306,6 +300,7 @@ def build_features(gw_df, precip_df):
     # --------------------------
 
     X = pd.DataFrame(all_feature_rows)
+    X = X.apply(pd.to_numeric, errors='coerce')
     y = np.array(all_target_rows)  # Shape: (n_samples, 7)
 
     # Optional: name columns
