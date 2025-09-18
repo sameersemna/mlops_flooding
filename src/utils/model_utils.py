@@ -64,19 +64,19 @@ def predict_station(station_id, model, start_date, end_date):
     metrics : dict
         Dictionary of evaluation metrics (RMSE, MAE, R2) for each day if true values are available.
     """
-    gw_df, precip_df = load_training_data(station_id, start_date, end_date)
+    gw_df, precip_df = load_training_data([station_id], start_date, end_date)
     X, _ = build_features(gw_df, precip_df)
     predictions = prediction(model, X)
     return predictions
 
 
-def train_station(station_id, start_date, end_date, test_size=0):
+def train_station(station_ids, start_date, end_date, test_size=0):
     '''
-    Trains a model for a station using groundwater and precipitation data.
+    Trains a model for multiple stations using groundwater and precipitation data.
     Parameters
     ----------
-    station_id : str or int
-        Station identifier.
+    station_ids : list of str or int
+        List of station identifiers.
     start_date : str or datetime
         Training start date.
     end_date : str or datetime
@@ -90,14 +90,14 @@ def train_station(station_id, start_date, end_date, test_size=0):
     metrics : dict, optional
         Evaluation metrics if test_size > 0.
     '''
-    gw_df, precip_df = load_training_data(station_id, start_date, end_date)
+    gw_df, precip_df = load_training_data(station_ids, start_date, end_date)
     X, y = build_features(gw_df, precip_df)
     model, X_test, y_test = training(X, y, test_size)
 
     if test_size == 0:
         return model
     else:
-        _, metrics = prediction(X_test, y_test)
+        _, metrics = prediction(model, X_test, y_test)
         return model, metrics
 
 
@@ -162,13 +162,13 @@ def get_precip_coords_for_station(station_id):
     return closest_lat, closest_lon
 
 
-def load_training_data(station_id, start_date, end_date):
+def load_training_data(station_ids, start_date, end_date):
     """
-    Loads groundwater level and precipitation data for a given station and date range.
+    Loads groundwater level and precipitation data for multiple stations and date range.
     Parameters
     ----------
-    station_id : str
-        Identifier for the groundwater station.
+    station_ids : list of str
+        List of identifiers for the groundwater stations.
     start_date : str or datetime-like
         Start date (inclusive) for data retrieval in 'YYYY-MM-DD' format.
     end_date : str or datetime-like
@@ -176,116 +176,143 @@ def load_training_data(station_id, start_date, end_date):
     Returns
     -------
     gw_df : pandas.DataFrame
-        DataFrame containing groundwater levels indexed by date.
+        DataFrame containing groundwater levels indexed by date with station column.
     precip_df : pandas.DataFrame
-        DataFrame containing precipitation values indexed by date.
+        DataFrame containing precipitation values indexed by date with station column.
     Notes
     -----
-    Only dates present in both groundwater and precipitation datasets are returned.
+    Data from all stations is concatenated. Only dates present in both groundwater 
+    and precipitation datasets are returned for each station.
     """
-    # Load Groundwater levels
-    gw_df = pd.read_sql(
-        f"SELECT date, value FROM gw_table WHERE station = '{station_id}' AND date BETWEEN '{start_date}' AND '{end_date}'",
-        engine,
-        parse_dates=['date'])
-    gw_df.set_index('date', inplace=True)
+    all_gw_data = []
+    all_precip_data = []
 
-    # Load precipitation
-    lat, lon = get_precip_coords_for_station(station_id)
-    precip_df = pd.read_sql(
-        f"SELECT date, value FROM precip_table WHERE lat = '{lat}' AND lon = '{lon}' AND date BETWEEN '{start_date}' AND '{end_date}'",
-        engine,
-        parse_dates=['date'])
-    precip_df.set_index('date', inplace=True)
+    for station_id in station_ids:
+        # Load Groundwater levels for this station
+        gw_df = pd.read_sql(
+            f"SELECT date, value FROM gw_table WHERE station = '{station_id}' AND date BETWEEN '{start_date}' AND '{end_date}'",
+            engine,
+            parse_dates=['date'])
+        gw_df.set_index('date', inplace=True)
+        gw_df['station'] = station_id
 
-    # Get intersection of dates in both DataFrames
-    common_dates = gw_df.index.intersection(precip_df.index)
-    gw_df = gw_df.loc[common_dates]
-    precip_df = precip_df.loc[common_dates]
+        # Load precipitation for this station
+        lat, lon = get_precip_coords_for_station(station_id)
+        precip_df = pd.read_sql(
+            f"SELECT date, value FROM precip_table WHERE lat = '{lat}' AND lon = '{lon}' AND date BETWEEN '{start_date}' AND '{end_date}'",
+            engine,
+            parse_dates=['date'])
+        precip_df.set_index('date', inplace=True)
+        precip_df['station'] = station_id
 
-    return gw_df, precip_df
+        # Get intersection of dates in both DataFrames for this station
+        common_dates = gw_df.index.intersection(precip_df.index)
+        gw_df = gw_df.loc[common_dates]
+        precip_df = precip_df.loc[common_dates]
+
+        all_gw_data.append(gw_df)
+        all_precip_data.append(precip_df)
+
+    # Concatenate all station data
+    combined_gw_df = pd.concat(all_gw_data)
+    combined_precip_df = pd.concat(all_precip_data)
+
+    return combined_gw_df, combined_precip_df
 
 
 def build_features(gw_df, precip_df):
     """
-    Builds a supervised learning dataset for multi-output prediction of groundwater levels.
+    Builds a supervised learning dataset for multi-output prediction of groundwater levels from multiple stations.
     This function constructs feature and target arrays for time series prediction using groundwater and precipitation data.
     Features include lagged groundwater values, rolling precipitation sums, and optional date-based features.
     Targets are groundwater levels for the next `PREDICTION_HORIZON` days.
     Args:
-        gw_df (pd.DataFrame): DataFrame containing groundwater level time series, indexed by date.
-        precip_df (pd.DataFrame): DataFrame containing precipitation time series, indexed by date.
+        gw_df (pd.DataFrame): DataFrame containing groundwater level time series, indexed by date with station column.
+        precip_df (pd.DataFrame): DataFrame containing precipitation time series, indexed by date with station column.
     Returns:
         X (pd.DataFrame): Feature matrix with columns for groundwater lags, rolling precipitation sums, and month (if seasonality enabled).
         y (np.ndarray): Target matrix of shape (n_samples, PREDICTION_HORIZON), containing future groundwater levels.
     Notes:
-        - Requires global variables: N_GW_LAGS, PREDICTION_HORIZON, SEASONALITY, pd, np.
+        - Requires global variables: N_GW_LAGS, PREDICTION_HORIZON, SEASONALITY, pd, np..
         - Handles missing data by skipping rows with incomplete features or targets.
+        - Processes each station separately then concatenates the results.
         - Prints the shape of the resulting feature and target datasets.
     """
+    all_feature_rows = []
+    all_target_rows = []
 
-    feature_rows = []
-    target_rows = []
+    # Process each station separately
+    for station in gw_df['station'].unique():
+        station_gw = gw_df[gw_df['station'] == station].drop('station', axis=1)
+        station_precip = precip_df[precip_df['station'] == station].drop(
+            'station', axis=1)
 
-    # Create rolling sums
-    precip_rolled_14 = precip_df.rolling(window=14).sum()
-    precip_rolled_30 = precip_df.rolling(window=30).sum()
+        feature_rows = []
+        target_rows = []
 
-    for t in range(N_GW_LAGS, len(gw_df) - PREDICTION_HORIZON):
+        # Create rolling sums for this station
+        precip_rolled_14 = station_precip.rolling(window=14).sum()
+        precip_rolled_30 = station_precip.rolling(window=30).sum()
 
-        date = gw_df.index[t]
+        for t in range(N_GW_LAGS, len(station_gw) - PREDICTION_HORIZON):
 
-        # Fetch rolling sums
-        try:
-            prcp_sum_14 = precip_rolled_14.loc[precip_rolled_14.index.date ==
-                                               date.date()].values[0]
-            prcp_sum_30 = precip_rolled_30.loc[precip_rolled_30.index.date ==
-                                               date.date()].values[0]
-        except (KeyError, IndexError):
-            continue  # skip if data is missing
+            date = station_gw.index[t]
 
-        # Groundwater lags
-        gw_window = gw_df.iloc[t - N_GW_LAGS:t].values
+            # Fetch rolling sums
+            try:
+                prcp_sum_14 = precip_rolled_14.loc[precip_rolled_14.index.date
+                                                   == date.date()].values[0]
+                prcp_sum_30 = precip_rolled_30.loc[precip_rolled_30.index.date
+                                                   == date.date()].values[0]
+            except (KeyError, IndexError):
+                continue  # skip if data is missing
 
-        # Date-based features
-        row = list(gw_window) + [prcp_sum_14, prcp_sum_30]
-        if SEASONALITY:
-            row += [
-                date.month,
-            ]
+            # Groundwater lags
+            gw_window = station_gw.iloc[t - N_GW_LAGS:t].values
 
-        # Create target vector for next 7 days
-        target_vector = []
-        valid_targets = True
+            # Date-based features
+            row = list(gw_window) + [prcp_sum_14, prcp_sum_30]
+            if SEASONALITY:
+                row += [
+                    date.month,
+                ]
 
-        for day in range(1, PREDICTION_HORIZON + 1):
-            if t + day < len(gw_df):
-                target_val = gw_df.iloc[t + day]
-                if pd.notnull(target_val):
-                    target_vector.append(target_val)
+            # Create target vector for next 7 days
+            target_vector = []
+            valid_targets = True
+
+            for day in range(1, PREDICTION_HORIZON + 1):
+                if t + day < len(station_gw):
+                    target_val = station_gw.iloc[t + day]
+                    if pd.notnull(target_val):
+                        target_vector.append(target_val)
+                    else:
+                        valid_targets = False
+                        break
                 else:
                     valid_targets = False
                     break
-            else:
-                valid_targets = False
-                break
 
-        if valid_targets and len(target_vector) == PREDICTION_HORIZON:
-            feature_rows.append(row)
-            target_rows.append(target_vector)
+            if valid_targets and len(target_vector) == PREDICTION_HORIZON:
+                feature_rows.append(row)
+                target_rows.append(target_vector)
+
+        # Add this station's data to the combined dataset
+        all_feature_rows.extend(feature_rows)
+        all_target_rows.extend(target_rows)
 
     # --------------------------
     # TO DATAFRAME AND ARRAYS
     # --------------------------
 
-    X = pd.DataFrame(feature_rows)
-    y = np.array(target_rows)  # Shape: (n_samples, 7)
+    X = pd.DataFrame(all_feature_rows)
+    y = np.array(all_target_rows)  # Shape: (n_samples, 7)
 
     # Optional: name columns
     X.columns = ([f'gw_lag_{i}' for i in reversed(range(1, N_GW_LAGS + 1))] +
                  ['prcp_sum_14', 'prcp_sum_30'] + ['month'])
 
-    print(f"Dataset shape: X={X.shape}, y={y.shape}")
+    print(f"Multi-station dataset shape: X={X.shape}, y={y.shape}")
     return X, y
 
 
