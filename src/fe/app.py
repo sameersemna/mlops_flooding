@@ -17,27 +17,18 @@ st.set_page_config(
 # ---- Streamlit specific code ----
 st.title(TITLE)
 st.sidebar.title("Table of contents")
-pages = [
-    "Intro", 
-    "Data", 
-    "Vizualization", 
-    "Modelling",
-    "Test"
-]
+pages = ["Intro", "Data", "Vizualization", "Modelling", "Test"]
 page = st.sidebar.radio("Go to", pages)
-
 
 # --- Page 1 ---
 if page == pages[0]:
     st.title(TITLE)
-    st.markdown(
-        """
+    st.markdown("""
         This application demonstrates a three-tier architecture using Docker Compose:
         - **MySQL** database for data storage.
         - **FastAPI** backend for data retrieval and processing.
         - **Streamlit** frontend for a user interface.
-        """
-    )
+        """)
 
 # --- Page 2 ---
 if page == pages[1]:
@@ -45,9 +36,11 @@ if page == pages[1]:
     st.title("Current Tables from Database")
 
     selected_table = st.selectbox(
-            "Choose a Table:", DATA_TABLES,
-            format_func=lambda x: f"{DATA_TABLES.get(x)} ({x})")
-    selected_table_limit = st.number_input("Enter number of rows", value=SQL_TABLE_LIMIT_DEFAULT)
+        "Choose a Table:",
+        DATA_TABLES,
+        format_func=lambda x: f"{DATA_TABLES.get(x)} ({x})")
+    selected_table_limit = st.number_input("Enter number of rows",
+                                           value=SQL_TABLE_LIMIT_DEFAULT)
 
     if selected_table and st.button("Get Table"):
         try:
@@ -56,18 +49,22 @@ if page == pages[1]:
                     "table": selected_table,
                     "limit": selected_table_limit
                 })
-                
+
             if response.status_code == 200:
                 table_data = response.json()
                 if table_data:
                     df = pd.DataFrame(table_data)
                     st.dataframe(df)
                 else:
-                    st.info("No posts found in the database. Upload a CSV file above.")
+                    st.info(
+                        "No posts found in the database. Upload a CSV file above."
+                    )
             else:
-                st.error(f"Error fetching posts. Status code: {response.status_code}")
+                st.error(
+                    f"Error fetching posts. Status code: {response.status_code}"
+                )
                 st.json(response.json())
-                
+
         except requests.exceptions.RequestException as e:
             st.error(f"Failed to connect to the backend: {e}")
     st.divider()
@@ -76,7 +73,7 @@ if page == pages[1]:
     if st.button("Update Data"):
         try:
             with st.spinner('Fetching API data...'):
-                response = requests.get(f"{BACKEND_URL}/update_db")              
+                response = requests.get(f"{BACKEND_URL}/update_db")
 
             json_response = response.json()
             st.json(json_response)
@@ -89,7 +86,6 @@ if page == pages[1]:
         except requests.exceptions.RequestException as e:
             st.error(f"Failed to connect to the backend: {e}")
 
-
 # --- Page 5 ---
 if page == pages[4]:
     st.header("Test")
@@ -100,17 +96,20 @@ if page == pages[4]:
         # To convert to a bytes-like object for the request
         file_bytes = uploaded_file.read()
         files = {'file': (uploaded_file.name, file_bytes, uploaded_file.type)}
-        
+
         try:
             with st.spinner('Uploading and processing...'):
-                response = requests.post(f"{BACKEND_URL}/upload-csv", files=files)
-                
+                response = requests.post(f"{BACKEND_URL}/upload-csv",
+                                         files=files)
+
             if response.status_code == 200:
                 st.success("CSV file successfully uploaded and data saved!")
             else:
-                st.error(f"Error uploading file. Status code: {response.status_code}")
+                st.error(
+                    f"Error uploading file. Status code: {response.status_code}"
+                )
             st.json(response.json())
-                
+
         except requests.exceptions.RequestException as e:
             st.error(f"Failed to connect to the backend: {e}")
 
