@@ -6,6 +6,7 @@ from io import StringIO
 from fe.constants import API_URLS
 import utm
 
+
 def get_stations(dest_path):
     urls = API_URLS
 
@@ -244,37 +245,33 @@ def get_multi_station_data(start_date, end_date, config, num_stations=None):
     print(message)
     messages.append(message)
 
-    return {
-        "file": file_parquet,
-        "messages": messages
-    }
+    return {"file": file_parquet, "messages": messages}
 
 
 def get_gw_master(start_date, end_date, config, num_stations=None):
     """
     Downloads and combines data from multiple stations into a single DataFrame.
-    
+    Stacks the data so the result has columns: date, station, value.
+
     Args:
         start_date: Start date in DD.MM.YYYY format
         end_date: End date in DD.MM.YYYY format
         config: Configuration dictionary for the API (e.g., config_groundwater)
         num_stations: Number of stations to process (default: all stations)
-    
+
     Returns:
-        pandas.DataFrame: Combined DataFrame with date as index and value_stationX columns
+        dict: {"file": parquet_path, "messages": messages}
     """
     messages = []
-    # Convert dates to datetime objects and format as YYYY-MM-DD for filenames
     start_dt = datetime.strptime(start_date, '%d.%m.%Y')
     end_dt = datetime.strptime(end_date, '%d.%m.%Y')
     start_formatted = start_dt.strftime('%Y-%m-%d')
     end_formatted = end_dt.strftime('%Y-%m-%d')
 
-    station_dfs_list = []
+    records = []
     dest_path_extracted = Path('../data/wasserportal/extracted/measurements/')
     dest_path_raw = Path('../data/wasserportal/raw/measurements/')
 
-    # Determine how many stations to process
     station_df = pd.read_csv('../data/wasserportal/stations_groundwater.csv',
                              index_col='ID')
     stations_to_process = station_df.index if num_stations is None else station_df.index[:
@@ -282,7 +279,6 @@ def get_gw_master(start_date, end_date, config, num_stations=None):
 
     for i, station in enumerate(stations_to_process, 1):
         try:
-            # Get the data for one station - use original date format for API
             url_station = build_data_url(station, start_date, end_date, config)
             download_data_csv(
                 url_station, dest_path_raw /
@@ -294,40 +290,30 @@ def get_gw_master(start_date, end_date, config, num_stations=None):
                 f'station_{station}_{start_formatted}_{end_formatted}.csv')
             df_station = pd.read_csv(
                 dest_path_extracted /
-                f'station_{station}_{start_formatted}_{end_formatted}.csv'
-            ).rename(columns={'value': f'value_{station}'})
-            df_station = df_station.set_index('date')
-
-            station_dfs_list.append(df_station)
+                f'station_{station}_{start_formatted}_{end_formatted}.csv')
+            df_station['station'] = station
+            records.append(df_station[['date', 'station', 'value']])
         except Exception as e:
             print(f"Failed to process station {station}: {e}")
             continue
 
-        # Print progress every 20 stations
         if i % 20 == 0:
             message = f"Processed {i} stations out of {len(stations_to_process)}"
             print(message)
             messages.append(message)
 
-    if not station_dfs_list:
+    if not records:
         raise ValueError("No station data was successfully downloaded")
 
-    # Concatenate all DataFrames in the list into one.
-    # axis=1 tells pandas to combine them as new columns.
-    # By default, it performs an 'outer' join on the index (our dates),
-    # so all dates are kept, with NaN for missing values.
-    final_df = pd.concat(station_dfs_list, axis=1)
+    final_df = pd.concat(records, ignore_index=True)
     dest_path_processed = Path('../data/wasserportal/processed/')
     dest_path_processed.mkdir(parents=True, exist_ok=True)
     file_parquet = f'gw_master_{start_formatted}_{end_formatted}.parquet'
     file_parquet = dest_path_processed / file_parquet
-    final_df.to_parquet(file_parquet)
+    final_df.to_parquet(file_parquet, index=False)
 
     message = f"DataFrame saved to {file_parquet}"
     print(message)
     messages.append(message)
 
-    return {
-        "file": file_parquet,
-        "messages": messages
-    }
+    return {"file": file_parquet, "messages": messages}
