@@ -102,3 +102,8 @@ docker-compose-ai-env.yml
 docker-compose-ai.yml  
 docker-compose-backup.yml
 requirements_adili.txt
+
+
+# MLFlow models and tracking
+src/mlruns/
+notebooks/mlruns/

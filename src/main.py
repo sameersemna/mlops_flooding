@@ -4,9 +4,13 @@ import mysql.connector
 from fastapi import FastAPI, UploadFile, File
 from pydantic import BaseModel
 import datetime
+from fastapi import Body
+import numpy as np  # Add this import at the top
 
 from fe.constants import DB_HOST, DB_NAME, DB_PASSWORD, DB_USER, RESPONSE, DATE_START, DATE_END, SQL_TABLE_LIMIT_DEFAULT
 from data.make_dataset import fetch_wasserportal, update_precip, update_wasserportal, update_stations
+from models.train_model import train
+from models.predict_model import predict_station
 
 # FastAPI App initialization
 app = FastAPI()
@@ -133,3 +137,72 @@ async def upload_csv(file: UploadFile = File(...)):
 
     except Exception as e:
         return {"error": f"An error occurred: {e}"}
+
+
+class TrainRequest(BaseModel):
+    station_ids: list[int]
+    start_date: str
+    end_date: str
+    test_size: float = 0.2
+
+
+class PredictRequest(BaseModel):
+    station_id: int
+    start_date: str
+    end_date: str
+
+
+def to_serializable(obj):
+    if isinstance(obj, np.ndarray):
+        return obj.tolist()
+    if isinstance(obj, dict):
+        return {k: to_serializable(v) for k, v in obj.items()}
+    return obj
+
+
+@app.post("/train")
+def train_endpoint(req: TrainRequest):
+    """
+    Trains a model for given stations and date range.
+    """
+    try:
+        result = train(req.station_ids, req.start_date, req.end_date,
+                       req.test_size)
+        if req.test_size == 0:
+            model, reg_result = result
+            return {
+                "message": "Training complete",
+                "registration": str(reg_result)
+            }
+        else:
+            model, metrics, predictions, y_test, reg_result = result
+            return {
+                "message": "Training complete",
+                "metrics": metrics,
+                "registration": str(reg_result)
+            }
+    except Exception as e:
+        return {"error": f"An error occurred during training: {e}"}
+
+
+@app.get("/predict")
+def predict_endpoint(station_id: int, start_date: str, end_date: str):
+    """
+    Predicts groundwater levels for a given station and date range.
+    """
+    try:
+        from models.utils import load_model_from_registry
+        model = load_model_from_registry("my_model")
+        results = predict_station(station_id, model, start_date, end_date)
+        if results is None:
+            return {"error": "No prediction results returned."}
+        if isinstance(results, tuple):
+            predictions, metrics = results
+            predictions = to_serializable(predictions)
+            metrics = to_serializable(metrics)
+            return {"predictions": predictions, "metrics": metrics}
+        else:
+            predictions = to_serializable(results)
+            return {"predictions": predictions}
+    except Exception as e:
+        return {"error": f"An error occurred during prediction: {e}"}

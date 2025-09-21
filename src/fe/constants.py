@@ -20,7 +20,8 @@ RESPONSE = {"csv": {"success": "CSV data uploaded and saved successfully."}}
 DATA_TABLES = {
     "stations_meta": "Stations Meta",
     "gw_table": "Ground Water",
-    "precip_table": "Precipitation "
+    "precip_table": "Precipitation",
+    "pred_table": "Prediction Results"
 }
 
 DATE_START = '2022-01-01'
