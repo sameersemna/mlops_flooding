@@ -80,7 +80,7 @@ def update_precip(PRECIP_ZARR_PATH):
     # tmp_df = tmp_df.sort_index()
 
     engine.dispose() # Always create a fresh connection
-    to_sql = tmp_df.to_sql('precip_df', engine, if_exists='replace', index=False, chunksize=10000, method="multi" )
+    to_sql = tmp_df.to_sql('precip_df', engine, if_exists='replace', index=False, chunksize=1000, method="multi" )
 
     return {
         "to_sql": to_sql,
