@@ -115,3 +115,20 @@ if page == pages[4]:
             st.error(f"Failed to connect to the backend: {e}")
 
     st.divider()
+    st.title("MLflow Model Trainer")
+
+    st.write("Click the button to train a RandomForest model and log it to MLflow.")
+
+    if st.button("Train Model"):
+        with st.spinner("Training..."):
+            try:
+                # Call FastAPI backend
+                response = requests.get("http://backend:8000/train9")  # Use Docker service name
+                data = response.json()
+                st.success(f"Training completed! Run ID: {data['run_id']}")
+                st.metric("Accuracy", f"{data['accuracy']:.4f}")
+            except Exception as e:
+                st.error(f"Error: {e}")
+
+    st.write("You can check the MLflow UI for details: http://localhost:5000")
+
