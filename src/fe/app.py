@@ -117,6 +117,7 @@ if page == pages[4]:
 
     st.divider()
 
+
 # --- New Page: Train & Predict ---
 if page == "Train & Predict":
     st.header("Train & Predict Groundwater Levels")

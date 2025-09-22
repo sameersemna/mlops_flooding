@@ -98,13 +98,26 @@ NOTES*.md
 
 
 # local test files
-docker-compose-ai-env.yml
-docker-compose-ai.yml  
-docker-compose-backup.yml
+docker-compose-*
 requirements_adili.txt
+requirements_au*
+supervisord.conf
+
+test_*
+src/*_adili*
+src/fe/app_*
+src/mlruns/
+
+# ignore venv folder
+mlops-venv/
+
+mlflow/
+mlflow.Dockerfile
+
 
 *_sam.*
 
 # MLFlow models and tracking
 src/mlruns/
 notebooks/mlruns/
+

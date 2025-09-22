@@ -3,13 +3,21 @@ services:
     build:
       context: .
       dockerfile: fastapi.Dockerfile
-    container_name: fastapi-backend
+    container_name: fastapi-mlfow
     ports:
       - "8000:8000"
-    env_file: ".env"
+      - "5000:5000"
+    environment:
+      DB_HOST: db
+      DB_USER: root
+      DB_PASSWORD: mlops_password
+      DB_NAME: mlops_database
+    depends_on:
+      - db
     volumes:
       - ./src:/app
       - ./data:/data
+      - ./mlflow/artifacts:/mlflow/artifacts
     networks:
       - mlops-network
 

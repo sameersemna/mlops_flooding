@@ -8,10 +8,23 @@ import datetime
 from fastapi import Body
 import numpy as np  # Add this import at the top
 
-from fe.constants import DB_HOST, DB_NAME, DB_PASSWORD, DB_USER, DB_PORT, RESPONSE, DATE_START, DATE_END, SQL_TABLE_LIMIT_DEFAULT
+from fe.constants import DB_HOST, DB_NAME, DB_PASSWORD, DB_USER, RESPONSE, DATE_START, DATE_END, SQL_TABLE_LIMIT_DEFAULT, \
+MODEL_NAME,MLFLOW_TRACKING_URI
 from data.make_dataset import fetch_wasserportal, update_precip, update_wasserportal, update_stations
 from models.train_model import train
 from models.predict_model import predict_station
+
+import mlflow
+from mlflow.tracking import MlflowClient
+import mlflow.sklearn
+import os
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import train_test_split
+from sklearn.metrics import accuracy_score
+import time
+import requests
+
+os.environ["GIT_PYTHON_REFRESH"] = "quiet"
 
 # FastAPI App initialization
 app = FastAPI()
@@ -143,6 +156,67 @@ async def upload_csv(file: UploadFile = File(...)):
 
     except Exception as e:
         return {"error": f"An error occurred: {e}"}
+
+
+# -------------------
+# MLflow configuration
+# -------------------
+
+# MLFLOW_TRACKING_URI = "http://backend:5000"
+mlflow.set_tracking_uri(MLFLOW_TRACKING_URI)
+
+experiment_name = "backend_experiment3"
+
+def setup_experiment(exp_name=experiment_name):
+    experiment = mlflow.get_experiment_by_name(exp_name)
+    if experiment is None:
+        experiment_id = mlflow.create_experiment(exp_name)
+    else:
+        experiment_id = experiment.experiment_id
+    mlflow.set_experiment(exp_name)
+    return experiment_id
+
+@app.get("/train9")
+def train_model9():
+
+    experiment_id = setup_experiment()
+    print(f"Using experiment_id={experiment_id} for {experiment_name}")
+
+    X = np.array([[-1, -1], [-2, -1], [-3, -2], [1, 1], [2, 1], [3, 2]])
+    y = np.array([0, 0, 0, 1, 1, 1])
+    X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2)
+
+    model = LogisticRegression()
+    model.fit(X_train, y_train)
+
+    # Define model name
+    name_prefix = "LogReg_model"
+    # Generate intuitive run name: modelname_YYYYMMDD_HHMMSS
+    run_name = f"{name_prefix}_{datetime.datetime.now():%Y%m%d_%H%M%S}"
+
+    with mlflow.start_run(run_name=run_name, experiment_id=experiment_id) as run:
+        # Log model to MLflow server
+        mlflow.sklearn.log_model(
+            sk_model=model,
+            name="logreg_model",
+            registered_model_name=MODEL_NAME
+        )
+
+        # Log metrics
+        y_pred = model.predict(X_test)
+        acc = accuracy_score(y_test, y_pred)
+        mlflow.log_metric("accuracy", acc)
+
+        artifact_uri = mlflow.get_artifact_uri()
+        print(f"Run ID: {run.info.run_id}")
+        print(f"Artifact URI: {artifact_uri}")
+        return {
+            "run_id": run.info.run_id,
+            "accuracy": acc,
+            "artifact_uri": artifact_uri
+        }
+
+
 
 
 class TrainRequest(BaseModel):

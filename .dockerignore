@@ -52,3 +52,7 @@ coverage.xml
 NOTES*.md
 *_test.py
 *.Dockerfile
+
+mlops-venv/
+
+mlflow/artifacts/
