@@ -57,7 +57,7 @@ docs/_build/
 target/
 
 # DotEnv configuration
-#.env
+.env
 
 # Database
 *.db
@@ -115,6 +115,9 @@ mlflow/
 mlflow.Dockerfile
 
 
+*_sam.*
 
 # MLFlow models and tracking
+src/mlruns/
 notebooks/mlruns/
+

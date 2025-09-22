@@ -1,4 +1,5 @@
 import io
+import os
 import pandas as pd
 import mysql.connector
 from fastapi import FastAPI, UploadFile, File
@@ -31,11 +32,13 @@ app = FastAPI()
 
 def get_db_connection():
     """Establishes and returns a database connection."""
-    return mysql.connector.connect(host=DB_HOST,
-                                   user=DB_USER,
-                                   password=DB_PASSWORD,
-                                   database=DB_NAME)
-
+    return mysql.connector.connect(
+        host=DB_HOST,
+        user=DB_USER,
+        password=DB_PASSWORD,
+        database=DB_NAME,
+        port=DB_PORT
+    )
 
 def init_db():
     """Initializes the database by creating the posts table if it doesn't exist."""
@@ -71,16 +74,17 @@ def read_root():
 
 
 @app.get("/update_db")
-def update_db():
+def update_db(STATION_ID=100):
     """Fetches Data from API and updates DB."""
     try:
+        fetched_wasserportal = None
         fetched_wasserportal = fetch_wasserportal()
         updated_wasserportal = update_wasserportal(
-            fetched_wasserportal['file'], STATION_ID=100)
+            fetched_wasserportal['file'], STATION_ID) if fetched_wasserportal is not None else None
         STATIONS_PATH = '../data/wasserportal/stations_groundwater.csv'
         updated_stations = update_stations(STATIONS_PATH)
         PRECIP_ZARR_PATH = '../data/dwd/processed/radolan_berlin_' + DATE_START + '_' + DATE_END + '.zarr'
-        updated_precip = update_precip(PRECIP_ZARR_PATH)
+        updated_precip = update_precip(PRECIP_ZARR_PATH) if os.path.exists(PRECIP_ZARR_PATH) else None
 
         now = datetime.datetime.now()
         timestamp = now.strftime("%Y-%m-%d %H:%M:%S")
@@ -88,6 +92,8 @@ def update_db():
             "fetched_wasserportal": fetched_wasserportal,
             "updated_wasserportal": updated_wasserportal,
             "updated_precip": updated_precip,
+            "file_precip": PRECIP_ZARR_PATH,
+            "file_precip_exists": os.path.exists(PRECIP_ZARR_PATH),
             "updated_stations": updated_stations,
             "updated": True,
             "timestamp": timestamp
@@ -97,19 +103,19 @@ def update_db():
 
 
 @app.get("/show_table")
-def show_table(table='posts', limit=SQL_TABLE_LIMIT_DEFAULT):
-    """Retrieves all posts from the database."""
+def show_table(table = 'posts', limit = SQL_TABLE_LIMIT_DEFAULT):
+    """Retrieves full table from the database."""
     try:
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
         cursor.execute(f"SELECT * FROM {table} LIMIT {limit}")
-        posts = cursor.fetchall()
+        rows = cursor.fetchall()
         cursor.close()
         conn.close()
 
         now = datetime.datetime.now()
         timestamp = now.strftime("%Y-%m-%d %H:%M:%S")
-        return posts
+        return rows
     except Exception as e:
         return {"error": f"An error occurred: {e}"}
 

@@ -1,18 +1,4 @@
 services:
-  db:
-    build:
-      context: .
-      dockerfile: mysql.Dockerfile
-    container_name: mysql-db
-    environment:
-      MYSQL_ROOT_PASSWORD: mlops_password
-    volumes:
-      - mysql-data:/var/lib/mysql
-    networks:
-      - mlops-network
-    ports:
-      - "3306:3306"   # expose MySQL for local development
-
   backend:
     build:
       context: .
@@ -53,9 +39,3 @@ services:
 networks:
   mlops-network:
     driver: bridge
-
-volumes:
-  mysql-data:
-    name: mysql-data
-
-
