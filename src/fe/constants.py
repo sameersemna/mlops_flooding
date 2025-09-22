@@ -37,3 +37,7 @@ API_URLS = {
     "groundwater":
     "https://wasserportal.berlin.de/start.php?anzeige=tabelle_gw&messanzeige=ms_gw_berlin"
 }
+
+# Mlflow related constants
+MODEL_NAME = "fastapi-demo-model3" # registered model
+MLFLOW_TRACKING_URI = "http://backend:5000"

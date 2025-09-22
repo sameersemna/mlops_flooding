@@ -1,10 +1,11 @@
 services:
   db:
-    image: mysql:8.0
+    build:
+      context: .
+      dockerfile: mysql.Dockerfile
     container_name: mysql-db
     environment:
       MYSQL_ROOT_PASSWORD: mlops_password
-      MYSQL_DATABASE: mlops_database
     volumes:
       - mysql-data:/var/lib/mysql
     networks:
@@ -16,9 +17,10 @@ services:
     build:
       context: .
       dockerfile: fastapi.Dockerfile
-    container_name: fastapi-backend
+    container_name: fastapi-mlfow
     ports:
       - "8000:8000"
+      - "5000:5000"
     environment:
       DB_HOST: db
       DB_USER: root
@@ -29,6 +31,7 @@ services:
     volumes:
       - ./src:/app
       - ./data:/data
+      - ./mlflow/artifacts:/mlflow/artifacts
     networks:
       - mlops-network
 
@@ -53,4 +56,6 @@ networks:
 
 volumes:
   mysql-data:
-   name: mysql-data
+    name: mysql-data
+
+

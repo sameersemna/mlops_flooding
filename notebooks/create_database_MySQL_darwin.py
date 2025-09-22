@@ -202,16 +202,16 @@ gw_long.to_sql(
 
 
 with engine.begin() as conn:
-    
+
     conn.execute(text("ALTER TABLE gw_table MODIFY `date` DATE NOT NULL"))
     conn.execute(text("ALTER TABLE gw_table MODIFY `station` INT NOT NULL"))
     conn.execute(text("ALTER TABLE gw_table MODIFY `value` DOUBLE NOT NULL"))
-    
+
     try:
         conn.execute(text("ALTER TABLE gw_table ADD PRIMARY KEY (`date`,`station`)"))
     except Exception as e:
         print("PK ya existía o no se pudo añadir:", e)
-    
+
     try:
         conn.execute(text("CREATE INDEX idx_gw_station_date ON gw_table (`station`,`date`)"))
     except Exception as e:
@@ -324,7 +324,7 @@ else:
 
 
 # Clean up, all read-back variables, release memory
-del df_tmp, df_tmp2, tmp_ds, tmp_ds2, tmp_ds3, lat_grid, lon_grid, tmp_df
+del df_tmp2, tmp_ds, tmp_ds2, tmp_ds3, lat_grid, lon_grid, tmp_df
 
 # %%
 # Write station metadata
