@@ -22,6 +22,9 @@ from sklearn.model_selection import train_test_split
 from sklearn.metrics import accuracy_score
 import time
 import requests
+
+os.environ["GIT_PYTHON_REFRESH"] = "quiet"
+
 # FastAPI App initialization
 app = FastAPI()
 
