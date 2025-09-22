@@ -113,3 +113,8 @@ mlops-venv/
 
 mlflow/
 mlflow.Dockerfile
+
+
+
+# MLFlow models and tracking
+notebooks/mlruns/

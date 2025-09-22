@@ -17,7 +17,9 @@ st.set_page_config(
 # ---- Streamlit specific code ----
 st.title(TITLE)
 st.sidebar.title("Table of contents")
-pages = ["Intro", "Data", "Vizualization", "Modelling", "Test"]
+pages = [
+    "Intro", "Data", "Vizualization", "Modelling", "Test", "Train & Predict"
+]
 page = st.sidebar.radio("Go to", pages)
 
 # --- Page 1 ---
@@ -115,20 +117,65 @@ if page == pages[4]:
             st.error(f"Failed to connect to the backend: {e}")
 
     st.divider()
-    st.title("MLflow Model Trainer")
 
-    st.write("Click the button to train a RandomForest model and log it to MLflow.")
 
-    if st.button("Train Model"):
-        with st.spinner("Training..."):
-            try:
-                # Call FastAPI backend
-                response = requests.get("http://backend:8000/train9")  # Use Docker service name
-                data = response.json()
-                st.success(f"Training completed! Run ID: {data['run_id']}")
-                st.metric("Accuracy", f"{data['accuracy']:.4f}")
-            except Exception as e:
-                st.error(f"Error: {e}")
+# --- New Page: Train & Predict ---
+if page == "Train & Predict":
+    st.header("Train & Predict Groundwater Levels")
 
-    st.write("You can check the MLflow UI for details: http://localhost:5000")
+    st.subheader("Train Model")
+    with st.form("train_form"):
+        station_ids = st.text_input("Station IDs (comma separated)",
+                                    value="100")
+        start_date = st.text_input("Start Date (YYYY-MM-DD)",
+                                   value="2022-01-01")
+        end_date = st.text_input("End Date (YYYY-MM-DD)", value="2025-04-30")
+        test_size = st.number_input("Test Size (0 for no test split)",
+                                    min_value=0.0,
+                                    max_value=1.0,
+                                    value=0.2)
+        submitted_train = st.form_submit_button("Train Model")
 
+    if submitted_train:
+        try:
+            ids = [int(s.strip()) for s in station_ids.split(",") if s.strip()]
+            payload = {
+                "station_ids": ids,
+                "start_date": start_date,
+                "end_date": end_date,
+                "test_size": test_size
+            }
+            with st.spinner("Training model..."):
+                response = requests.post(f"{BACKEND_URL}/train", json=payload)
+            st.write("Response:")
+            st.json(response.json())
+        except Exception as e:
+            st.error(f"Training request failed: {e}")
+
+    st.divider()
+
+    st.subheader("Predict Groundwater Levels")
+    with st.form("predict_form"):
+        station_id_pred = st.number_input("Station ID", min_value=0, value=100)
+        start_date_pred = st.text_input("Start Date (YYYY-MM-DD)",
+                                        value="2025-01-01",
+                                        key="pred_start")
+        end_date_pred = st.text_input("End Date (YYYY-MM-DD)",
+                                      value="2025-04-30",
+                                      key="pred_end")
+        submitted_predict = st.form_submit_button("Predict")
+
+    if submitted_predict:
+        try:
+            params = {
+                "station_id": station_id_pred,
+                "start_date": start_date_pred,
+                "end_date": end_date_pred
+            }
+            with st.spinner("Predicting..."):
+                response = requests.get(f"{BACKEND_URL}/predict",
+                                        params=params)
+            st.write("Prediction run complete.")
+            # st.json(response.json())
+        except Exception as e:
+            st.error(f"Prediction request failed: {e}")
