@@ -104,3 +104,7 @@ docker-compose-backup.yml
 requirements_adili.txt
 
 *_sam.*
+
+# MLFlow models and tracking
+src/mlruns/
+notebooks/mlruns/

@@ -13,20 +13,16 @@ DB_PORT = os.getenv("DB_PORT", 3306)
 # Build SQLAlchemy connection string
 DATABASE_URL = f"mysql+mysqlconnector://{DB_USER}:{DB_PASSWORD}@{DB_HOST}:{DB_PORT}/{DB_NAME}"
 
-BACKEND_URL = "http://backend:8000" # FastAPI backend URL (service name in Docker Compose)
+BACKEND_URL = "http://backend:8000"  # FastAPI backend URL (service name in Docker Compose)
 TITLE = "Jul25 B MLOPS Flooding"
 
-RESPONSE = {
-    "csv": {
-        "success": "CSV data uploaded and saved successfully."
-    }
-}
+RESPONSE = {"csv": {"success": "CSV data uploaded and saved successfully."}}
 
 DATA_TABLES = {
-    "posts": "Posts",
     "stations_meta": "Stations Meta",
     "gw_table": "Ground Water",
-    "precip_df": "Precipitation "
+    "precip_table": "Precipitation",
+    "pred_table": "Prediction Results"
 }
 
 DATE_START = '2022-01-01'
@@ -35,7 +31,10 @@ DATE_END = '2025-04-30'
 SQL_TABLE_LIMIT_DEFAULT = 1000
 
 API_URLS = {
-    "surface": "https://wasserportal.berlin.de/start.php?anzeige=tabelle_ow&messanzeige=ms_ow_berlin",
-    "soil": "https://wasserportal.berlin.de/start.php?anzeige=tabelle_bw&messanzeige=ms_bw_berlin",
-    "groundwater": "https://wasserportal.berlin.de/start.php?anzeige=tabelle_gw&messanzeige=ms_gw_berlin"
+    "surface":
+    "https://wasserportal.berlin.de/start.php?anzeige=tabelle_ow&messanzeige=ms_ow_berlin",
+    "soil":
+    "https://wasserportal.berlin.de/start.php?anzeige=tabelle_bw&messanzeige=ms_bw_berlin",
+    "groundwater":
+    "https://wasserportal.berlin.de/start.php?anzeige=tabelle_gw&messanzeige=ms_gw_berlin"
 }
