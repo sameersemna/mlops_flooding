@@ -7,11 +7,21 @@ import datetime
 from fastapi import Body
 import numpy as np  # Add this import at the top
 
-from fe.constants import DB_HOST, DB_NAME, DB_PASSWORD, DB_USER, RESPONSE, DATE_START, DATE_END, SQL_TABLE_LIMIT_DEFAULT
+from fe.constants import DB_HOST, DB_NAME, DB_PASSWORD, DB_USER, RESPONSE, DATE_START, DATE_END, SQL_TABLE_LIMIT_DEFAULT, \
+MODEL_NAME,MLFLOW_TRACKING_URI
 from data.make_dataset import fetch_wasserportal, update_precip, update_wasserportal, update_stations
 from models.train_model import train
 from models.predict_model import predict_station
 
+import mlflow
+from mlflow.tracking import MlflowClient
+import mlflow.sklearn
+import os
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import train_test_split
+from sklearn.metrics import accuracy_score
+import time
+import requests
 # FastAPI App initialization
 app = FastAPI()
 
@@ -139,39 +149,30 @@ async def upload_csv(file: UploadFile = File(...)):
         return {"error": f"An error occurred: {e}"}
 
 
-import mlflow
-from mlflow.tracking import MlflowClient
-import mlflow.sklearn
-import os
-import numpy as np
-from sklearn.linear_model import LogisticRegression
-from sklearn.model_selection import train_test_split
-from sklearn.metrics import accuracy_score
-import time
-import requests
 # -------------------
 # MLflow configuration
 # -------------------
 
-MLFLOW_TRACKING_URI = "http://backend:5000"
-# MLFLOW_TRACKING_URI = "http://127.0.0.1:5000"
+# MLFLOW_TRACKING_URI = "http://backend:5000"
 mlflow.set_tracking_uri(MLFLOW_TRACKING_URI)
 
-
 experiment_name = "backend_experiment3"
-experiment = mlflow.get_experiment_by_name(experiment_name)
-if experiment is None:
-    experiment_id = mlflow.create_experiment(experiment_name)
-else:
-    experiment_id = experiment.experiment_id
-mlflow.set_experiment(experiment_name)
-MODEL_NAME = "fastapi-demo-model3" # registered model
 
-print(f"Using experiment_id={experiment_id} for {experiment_name}")
-
+def setup_experiment(exp_name=experiment_name):
+    experiment = mlflow.get_experiment_by_name(exp_name)
+    if experiment is None:
+        experiment_id = mlflow.create_experiment(exp_name)
+    else:
+        experiment_id = experiment.experiment_id
+    mlflow.set_experiment(exp_name)
+    return experiment_id
 
 @app.get("/train9")
 def train_model9():
+
+    experiment_id = setup_experiment()
+    print(f"Using experiment_id={experiment_id} for {experiment_name}")
+
     X = np.array([[-1, -1], [-2, -1], [-3, -2], [1, 1], [2, 1], [3, 2]])
     y = np.array([0, 0, 0, 1, 1, 1])
     X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2)
