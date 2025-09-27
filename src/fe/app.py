@@ -48,7 +48,7 @@ The goal of this project is to develop a system capable of analyzing weather and
     st.subheader("Project Architecture")  
 
     img_path = Path(__file__).parent / "assets" / "architecture.jpg"
-    st.image(str(img_path), caption="High-level system architecture", use_container_width=True)
+    st.image(str(img_path), caption="High-level system architecture", use_column_width=True)
 
 
 
