@@ -1,18 +1,4 @@
 services:
-  db:
-    build:
-      context: .
-      dockerfile: mysql.Dockerfile
-    container_name: mysql-db
-    environment:
-      MYSQL_ROOT_PASSWORD: mlops_password
-    volumes:
-      - mysql-data:/var/lib/mysql
-    networks:
-      - mlops-network
-    ports:
-      - "3306:3306"   # expose MySQL for local development
-
   backend:
     build:
       context: .
@@ -21,17 +7,11 @@ services:
     ports:
       - "8000:8000"
       - "5000:5000"
-    environment:
-      DB_HOST: db
-      DB_USER: root
-      DB_PASSWORD: mlops_password
-      DB_NAME: mlops_database
-    depends_on:
-      - db
+    env_file: ".env"
     volumes:
       - ./src:/app
       - ./data:/data
-      - ./mlflow/artifacts:/mlflow/artifacts
+      - ./mlflow:/mlflow
     networks:
       - mlops-network
 
@@ -42,6 +22,7 @@ services:
     container_name: streamlit-frontend
     ports:
       - "8501:8501"
+    env_file: ".env"
     depends_on:
       - backend
     volumes:
@@ -53,9 +34,3 @@ services:
 networks:
   mlops-network:
     driver: bridge
-
-volumes:
-  mysql-data:
-    name: mysql-data
-
-

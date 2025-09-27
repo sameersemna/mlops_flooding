@@ -87,6 +87,11 @@ pip install -r ./requirements.txt
 # DOCKER (Python 3.11)
 docker-compose up --build
 
-Your Streamlit frontend will be accessible at `http://localhost:8501`, and the FastAPI backend will be at `http://localhost:8000`. The Streamlit app is configured to use the internal Docker service name `backend` to communicate with the FastAPI API, ensuring smooth communication within the Docker network.
+Your Streamlit frontend will be accessible at `http://localhost:8501`, 
+and the FastAPI backend will be at `http://localhost:8000`. 
+The Streamlit app is configured to use the internal Docker service name `backend` to communicate with the FastAPI API, ensuring smooth communication within the Docker network.
 
 FastAPI docs: http://localhost:8000/redoc
+ML Flow: http://localhost:5000/
+
+SkySQL is used as a Cloud resource for MySQL compatible MariaDB
