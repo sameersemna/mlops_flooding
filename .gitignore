@@ -120,4 +120,5 @@ mlflow.Dockerfile
 # MLFlow models and tracking
 src/mlruns/
 notebooks/mlruns/
+mlruns/
 

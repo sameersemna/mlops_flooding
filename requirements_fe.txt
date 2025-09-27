@@ -1,6 +1,7 @@
 streamlit==1.36.0
 requests==2.32.3
 pandas==2.2.2
+python-dotenv==1.1.1
 numpy
 streamlit-folium
 folium
