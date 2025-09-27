@@ -1,9 +1,13 @@
 import os
+from dotenv import load_dotenv
 
 DIR_FE = os.path.dirname(os.path.abspath(__file__))
-DIR_SRC = os.path.join(DIR_FE, '..')
+DIR_SRC = os.path.join(DIR_FE, '../..')
 
 # Database connection details from environment variables
+# Load environment variables from .env file in the parent directory
+load_dotenv(os.path.join(DIR_SRC, '.env'))
+
 DB_HOST = os.getenv("DB_HOST", "localhost")
 DB_USER = os.getenv("DB_USER", "root")
 DB_PASSWORD = os.getenv("DB_PASSWORD", "mysecretpassword")
@@ -41,5 +45,5 @@ API_URLS = {
 }
 
 # Mlflow related constants
-MODEL_NAME = "fastapi-demo-model3" # registered model
+MODEL_NAME = "fastapi-demo-model3"  # registered model
 MLFLOW_TRACKING_URI = "http://backend:5000"

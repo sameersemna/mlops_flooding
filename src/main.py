@@ -32,27 +32,20 @@ app = FastAPI()
 
 def get_db_connection():
     """Establishes and returns a database connection."""
-    return mysql.connector.connect(
-        host=DB_HOST,
-        user=DB_USER,
-        password=DB_PASSWORD,
-        database=DB_NAME,
-        port=DB_PORT
-    )
+    return mysql.connector.connect(host=DB_HOST,
+                                   user=DB_USER,
+                                   password=DB_PASSWORD,
+                                   database=DB_NAME,
+                                   port=DB_PORT)
+
 
 def init_db():
-    """Initializes the database by creating the posts table if it doesn't exist."""
+    """Initializes the database by creating the databases if they don't exist."""
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
-        # cursor.execute("""
-        #     CREATE TABLE IF NOT EXISTS posts (
-        #         id INT AUTO_INCREMENT PRIMARY KEY,
-        #         title VARCHAR(255) NOT NULL,
-        #         content TEXT,
-        #         author VARCHAR(255)
-        #     )
-        # """)
+        cursor.execute("CREATE DATABASE IF NOT EXISTS mlops_database;")
+        cursor.execute("CREATE DATABASE IF NOT EXISTS mlflow_db;")
         conn.commit()
         cursor.close()
         conn.close()
@@ -80,11 +73,13 @@ def update_db(STATION_ID=100):
         fetched_wasserportal = None
         fetched_wasserportal = fetch_wasserportal()
         updated_wasserportal = update_wasserportal(
-            fetched_wasserportal['file'], STATION_ID) if fetched_wasserportal is not None else None
+            fetched_wasserportal['file'],
+            STATION_ID) if fetched_wasserportal is not None else None
         STATIONS_PATH = '../data/wasserportal/stations_groundwater.csv'
         updated_stations = update_stations(STATIONS_PATH)
         PRECIP_ZARR_PATH = '../data/dwd/processed/radolan_berlin_' + DATE_START + '_' + DATE_END + '.zarr'
-        updated_precip = update_precip(PRECIP_ZARR_PATH) if os.path.exists(PRECIP_ZARR_PATH) else None
+        updated_precip = update_precip(PRECIP_ZARR_PATH) if os.path.exists(
+            PRECIP_ZARR_PATH) else None
 
         now = datetime.datetime.now()
         timestamp = now.strftime("%Y-%m-%d %H:%M:%S")
@@ -103,7 +98,7 @@ def update_db(STATION_ID=100):
 
 
 @app.get("/show_table")
-def show_table(table = 'posts', limit = SQL_TABLE_LIMIT_DEFAULT):
+def show_table(table='posts', limit=SQL_TABLE_LIMIT_DEFAULT):
     """Retrieves full table from the database."""
     try:
         conn = get_db_connection()
@@ -167,6 +162,7 @@ mlflow.set_tracking_uri(MLFLOW_TRACKING_URI)
 
 experiment_name = "backend_experiment3"
 
+
 def setup_experiment(exp_name=experiment_name):
     experiment = mlflow.get_experiment_by_name(exp_name)
     if experiment is None:
@@ -175,6 +171,7 @@ def setup_experiment(exp_name=experiment_name):
         experiment_id = experiment.experiment_id
     mlflow.set_experiment(exp_name)
     return experiment_id
+
 
 @app.get("/train9")
 def train_model9():
@@ -194,13 +191,12 @@ def train_model9():
     # Generate intuitive run name: modelname_YYYYMMDD_HHMMSS
     run_name = f"{name_prefix}_{datetime.datetime.now():%Y%m%d_%H%M%S}"
 
-    with mlflow.start_run(run_name=run_name, experiment_id=experiment_id) as run:
+    with mlflow.start_run(run_name=run_name,
+                          experiment_id=experiment_id) as run:
         # Log model to MLflow server
-        mlflow.sklearn.log_model(
-            sk_model=model,
-            name="logreg_model",
-            registered_model_name=MODEL_NAME
-        )
+        mlflow.sklearn.log_model(sk_model=model,
+                                 name="logreg_model",
+                                 registered_model_name=MODEL_NAME)
 
         # Log metrics
         y_pred = model.predict(X_test)
@@ -215,8 +211,6 @@ def train_model9():
             "accuracy": acc,
             "artifact_uri": artifact_uri
         }
-
-
 
 
 class TrainRequest(BaseModel):
@@ -249,17 +243,17 @@ def train_endpoint(req: TrainRequest):
         result = train(req.station_ids, req.start_date, req.end_date,
                        req.test_size)
         if req.test_size == 0:
-            model, reg_result = result
+            model = result
             return {
                 "message": "Training complete",
-                "registration": str(reg_result)
+                "registration": "Successful"
             }
         else:
-            model, metrics, predictions, y_test, reg_result = result
+            model, metrics, predictions, y_test = result
             return {
                 "message": "Training complete",
                 "metrics": metrics,
-                "registration": str(reg_result)
+                "registration": "Successful"
             }
     except Exception as e:
         return {"error": f"An error occurred during training: {e}"}
@@ -272,7 +266,7 @@ def predict_endpoint(station_id: int, start_date: str, end_date: str):
     """
     try:
         from models.utils import load_model_from_registry
-        model = load_model_from_registry("my_model")
+        model = load_model_from_registry(f"model_station_{station_id}")
         results = predict_station(station_id, model, start_date, end_date)
         if results is None:
             return {"error": "No prediction results returned."}
