@@ -1,6 +1,7 @@
 import streamlit as st
 import requests
 import pandas as pd
+from pathlib import Path
 # import io
 # import sys
 # sys.path.append("..")
@@ -41,6 +42,15 @@ The goal of this project is to develop a system capable of analyzing weather and
 - **Groundwater measurements at 892 stations** from the Berlin Groundwater Measurements portal. This dataset contains daily groundwater level recordings from 892 stations throughout Berlin. These values are essential for assessing how groundwater levels respond to rainfall events, which can help model potential soil saturation and flooding conditions.
         """
     )
+
+    
+    st.divider()
+    st.subheader("Project Architecture")  
+
+    img_path = Path(__file__).parent / "assets" / "architecture.jpg"
+    st.image(str(img_path), caption="High-level system architecture", use_container_width=True)
+
+
 
 # --- Page 2 ---
 if page == pages[1]:
