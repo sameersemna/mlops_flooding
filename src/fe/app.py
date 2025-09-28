@@ -50,6 +50,25 @@ The goal of this project is to develop a system capable of analyzing weather and
 # --- Page 2 ---
 if page == pages[1]:
     st.header("Data")
+
+    from pathlib import Path
+    assets_dir = Path(__file__).parent / "assets"
+    img_options = {
+        "DWD grid (Berlin)": assets_dir / "dwd_grid_berlin.png",
+        "Groundwater stations": assets_dir / "groundwater_station_locations.png",
+    }
+
+    st.subheader("Maps")
+    choice = st.radio(
+        label="",  
+        options=list(img_options.keys()),
+        horizontal=True,
+        label_visibility="collapsed", 
+    )
+    st.image(str(img_options[choice]), caption=choice, use_column_width=True)
+
+
+    
     st.title("Current Tables from Database")
 
     selected_table = st.selectbox(
