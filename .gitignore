@@ -102,7 +102,7 @@ docker-compose-*
 requirements_adili.txt
 requirements_au*
 supervisord.conf
-
+test_*
 src/*_adili*
 src/fe/app_*
 src/mlruns/
