@@ -224,7 +224,7 @@ if page == "Train & Predict":
         station_id_select = st.multiselect(
             "Choose a Station:",
             df_stations,
-            max_selections=3,
+            max_selections=1,
             format_func=lambda x: (
                 f"Station No. {x} "
                 f"({df_stations.loc[int(x), 'lat']}, "

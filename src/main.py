@@ -11,8 +11,6 @@ import numpy as np  # Add this import at the top
 from fe.constants import DB_HOST, DB_NAME, DB_PASSWORD, DB_USER, DB_PORT, RESPONSE, DATE_START, DATE_END, SQL_TABLE_LIMIT_DEFAULT, \
 MODEL_NAME,MLFLOW_TRACKING_URI
 from data.make_dataset import fetch_wasserportal, update_precip, update_wasserportal, update_stations
-from models.train_model import train
-from models.predict_model import predict_station
 
 import mlflow
 from mlflow.tracking import MlflowClient
@@ -261,6 +259,7 @@ def train_endpoint(req: TrainRequest):
     Trains a model for given stations and date range.
     """
     try:
+        from models.train_model import train
         result = train(req.station_ids, req.start_date, req.end_date,
                        req.test_size)
         if req.test_size == 0:
@@ -285,7 +284,8 @@ def predict_endpoint(station_id: int, start_date: str, end_date: str):
     """
     Predicts groundwater levels for a given station and date range.
     """
-    try:
+    try:        
+        from models.predict_model import predict_station
         from models.utils import load_model_from_registry
         model = load_model_from_registry(f"model_station_{station_id}")
         results = predict_station(station_id, model, start_date, end_date)
