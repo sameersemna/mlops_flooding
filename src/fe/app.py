@@ -19,17 +19,13 @@ st.set_page_config(
 st.title(TITLE)
 st.sidebar.title("Table of contents")
 pages = [
-    "Intro", 
-    "Data", 
-    "Vizualization", 
-    "Modelling",
-    "Test"
+    "Intro", "Data", "Vizualization", "Modelling", "Test", "Train & Predict"
 ]
 page = st.sidebar.radio("Go to", pages)
 
-
 # --- Page 1 ---
 if page == pages[0]:
+
     st.subheader("Project Objective")
     st.markdown(
         """
@@ -58,9 +54,11 @@ if page == pages[1]:
     st.title("Current Tables from Database")
 
     selected_table = st.selectbox(
-            "Choose a Table:", DATA_TABLES,
-            format_func=lambda x: f"{DATA_TABLES.get(x)} ({x})")
-    selected_table_limit = st.number_input("Enter number of rows", value=SQL_TABLE_LIMIT_DEFAULT)
+        "Choose a Table:",
+        DATA_TABLES,
+        format_func=lambda x: f"{DATA_TABLES.get(x)} ({x})")
+    selected_table_limit = st.number_input("Enter number of rows",
+                                           value=SQL_TABLE_LIMIT_DEFAULT)
 
     if selected_table and st.button("Get Table"):
         try:
@@ -69,18 +67,22 @@ if page == pages[1]:
                     "table": selected_table,
                     "limit": selected_table_limit
                 })
-                
+
             if response.status_code == 200:
                 table_data = response.json()
                 if table_data:
                     df = pd.DataFrame(table_data)
                     st.dataframe(df)
                 else:
-                    st.info("No posts found in the database. Upload a CSV file above.")
+                    st.info(
+                        "No posts found in the database. Upload a CSV file above."
+                    )
             else:
-                st.error(f"Error fetching posts. Status code: {response.status_code}")
+                st.error(
+                    f"Error fetching posts. Status code: {response.status_code}"
+                )
                 st.json(response.json())
-                
+
         except requests.exceptions.RequestException as e:
             st.error(f"Failed to connect to the backend: {e}")
     st.divider()
@@ -89,18 +91,18 @@ if page == pages[1]:
     if st.button("Update Data"):
         try:
             with st.spinner('Fetching API data...'):
-                response = requests.get(f"{BACKEND_URL}/update_db")              
+                response = requests.get(f"{BACKEND_URL}/update_db")
 
             json_response = response.json()
             st.json(json_response)
             
-            fetched_wasserportal = pd.read_parquet(f"{json_response['fetched_wasserportal']['file']}")
-            st.markdown(f"\n**{json_response['fetched_wasserportal']['file']}**\n")
-            st.dataframe(fetched_wasserportal.head())
+            if json_response['fetched_wasserportal'] is not None:
+                fetched_wasserportal = pd.read_parquet(f"{json_response['fetched_wasserportal']['file']}")
+                st.markdown(f"\n**{json_response['fetched_wasserportal']['file']}**\n")
+                st.dataframe(fetched_wasserportal.head())
                 
         except requests.exceptions.RequestException as e:
             st.error(f"Failed to connect to the backend: {e}")
-
 
 # --- Page 5 ---
 if page == pages[4]:
@@ -112,18 +114,83 @@ if page == pages[4]:
         # To convert to a bytes-like object for the request
         file_bytes = uploaded_file.read()
         files = {'file': (uploaded_file.name, file_bytes, uploaded_file.type)}
-        
+
         try:
             with st.spinner('Uploading and processing...'):
-                response = requests.post(f"{BACKEND_URL}/upload-csv", files=files)
-                
+                response = requests.post(f"{BACKEND_URL}/upload-csv",
+                                         files=files)
+
             if response.status_code == 200:
                 st.success("CSV file successfully uploaded and data saved!")
             else:
-                st.error(f"Error uploading file. Status code: {response.status_code}")
+                st.error(
+                    f"Error uploading file. Status code: {response.status_code}"
+                )
             st.json(response.json())
-                
+
         except requests.exceptions.RequestException as e:
             st.error(f"Failed to connect to the backend: {e}")
 
     st.divider()
+
+
+# --- New Page: Train & Predict ---
+if page == "Train & Predict":
+    st.header("Train & Predict Groundwater Levels")
+
+    st.subheader("Train Model")
+    with st.form("train_form"):
+        station_ids = st.text_input("Station IDs (comma separated)",
+                                    value="100")
+        start_date = st.text_input("Start Date (YYYY-MM-DD)",
+                                   value="2022-01-01")
+        end_date = st.text_input("End Date (YYYY-MM-DD)", value="2025-04-30")
+        test_size = st.number_input("Test Size (0 for no test split)",
+                                    min_value=0.0,
+                                    max_value=1.0,
+                                    value=0.2)
+        submitted_train = st.form_submit_button("Train Model")
+
+    if submitted_train:
+        try:
+            ids = [int(s.strip()) for s in station_ids.split(",") if s.strip()]
+            payload = {
+                "station_ids": ids,
+                "start_date": start_date,
+                "end_date": end_date,
+                "test_size": test_size
+            }
+            with st.spinner("Training model..."):
+                response = requests.post(f"{BACKEND_URL}/train", json=payload)
+            st.write("Response:")
+            st.json(response.json())
+        except Exception as e:
+            st.error(f"Training request failed: {e}")
+
+    st.divider()
+
+    st.subheader("Predict Groundwater Levels")
+    with st.form("predict_form"):
+        station_id_pred = st.number_input("Station ID", min_value=0, value=100)
+        start_date_pred = st.text_input("Start Date (YYYY-MM-DD)",
+                                        value="2025-01-01",
+                                        key="pred_start")
+        end_date_pred = st.text_input("End Date (YYYY-MM-DD)",
+                                      value="2025-04-30",
+                                      key="pred_end")
+        submitted_predict = st.form_submit_button("Predict")
+
+    if submitted_predict:
+        try:
+            params = {
+                "station_id": station_id_pred,
+                "start_date": start_date_pred,
+                "end_date": end_date_pred
+            }
+            with st.spinner("Predicting..."):
+                response = requests.get(f"{BACKEND_URL}/predict",
+                                        params=params)
+            st.write("Prediction run complete.")
+            # st.json(response.json())
+        except Exception as e:
+            st.error(f"Prediction request failed: {e}")
