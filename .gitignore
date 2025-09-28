@@ -111,7 +111,7 @@ src/mlruns/
 # ignore venv folder
 mlops-venv/
 
-mlflow/
+/mlflow/
 mlflow.Dockerfile
 
 
@@ -122,3 +122,8 @@ src/mlruns/
 notebooks/mlruns/
 mlruns/
 
+*/summary.*
+src/flow/0*
+src/flow/*.csv
+
+__init__
