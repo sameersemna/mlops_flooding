@@ -78,13 +78,13 @@ def build_data_url(station_id,
                    BASE_URL="https://wasserportal.berlin.de/station.php"):
     """
     Builds the query URL for various types of data from Wasserportal.
-    
+
     Args:
         station_id: Station ID (string)
         start_date: Start date in DD.MM.YYYY format
         end_date: End date in DD.MM.YYYY format
         url_params: parameters to add to the url
-    
+
     Returns:
         str: Complete URL for data download
     """
@@ -129,10 +129,10 @@ def parse_data_dataframe(source_path, dest_path):
     """
     Parses the standard dataframe from Wasserportal to a clean format.
     Works for different data types (groundwater, air temperature, etc.)
-    
+
     Args:
         df: Raw DataFrame from Wasserportal
-    
+
     Returns:
         pandas.DataFrame: Clean DataFrame with 'date' and 'value' columns
     """
@@ -171,13 +171,13 @@ def parse_data_dataframe(source_path, dest_path):
 def get_multi_station_data(start_date, end_date, config, num_stations=None):
     """
     Downloads and combines data from multiple stations into a single DataFrame.
-    
+
     Args:
         start_date: Start date in DD.MM.YYYY format
         end_date: End date in DD.MM.YYYY format
         config: Configuration dictionary for the API (e.g., config_groundwater)
         num_stations: Number of stations to process (default: all stations)
-    
+
     Returns:
         pandas.DataFrame: Combined DataFrame with date as index and value_stationX columns
     """

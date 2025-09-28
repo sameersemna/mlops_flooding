@@ -8,9 +8,9 @@ import pandas as pd
 from streamlit_folium import st_folium
 import folium
 from folium.plugins import MarkerCluster, Draw
-from datetime import datetime, date
+from datetime import datetime, date,timedelta
 
-from constants import BACKEND_URL, DATA_TABLES
+from constants import BACKEND_URL, DATA_TABLES, get_engine
 
 
 # ----- new page -----
@@ -37,24 +37,22 @@ def run_user_interface():
         unsafe_allow_html=True
     )
     # User input section
+    engine,_ = get_engine()
 
 
     # ---------- LOAD STATIONS ---------- via FastAPI, from DB
     if "stations_df" not in st.session_state:
         try:
-            resp = requests.get(f"{BACKEND_URL}/load_station_meta", timeout=5)
-            if resp.status_code in (200, 201):
-                data = resp.json()
-                st.session_state.stations_df = pd.DataFrame(data)
-                st.success(f"✅ Loaded {len(st.session_state.stations_df)} stations from FastAPI")
-            else:
-                st.warning(f"⚠️ FastAPI responded with {resp.status_code}: {resp.text}")
-                st.session_state.stations_df = pd.DataFrame()
+            stations_df = pd.read_sql("SELECT * FROM stations_meta",engine)
+            stations_df["ID"] = "Station " + stations_df["ID"].astype(str)
+            st.session_state.stations_df = stations_df
+            st.success(f"✅ Loaded {len(st.session_state.stations_df)} stations from Database")
         except Exception as e:
             st.error(f"❌ Error loading stations_meta: {e}")
             st.session_state.stations_df = pd.DataFrame()
 
     stations_df = st.session_state.stations_df
+
 
     # convert station ID to String
     if pd.api.types.is_numeric_dtype(stations_df["ID"]):
@@ -321,8 +319,71 @@ def run_user_interface():
             unsafe_allow_html=True
         )
 
-        if st.button("Fetch Predictions & History"):
-            with st.spinner("Sending request to API..."):
+        if st.button("Fetch Predictions from database"):
+            with st.spinner("Sending request to database..."):
+                start_date = st.session_state.slider_range[0]
+                end_date = st.session_state.slider_range[1]
+                points = pd.DataFrame(st.session_state.new_points)
+
+                # for prediction only seven days increment
+                pred_date = start_date + timedelta(days=7)
+                start_date_bevor30 = start_date - timedelta(days=120)
+
+
+
+                st.write(f"Start Date: {start_date}")
+                st.write(f"End Date: {end_date}")
+                st.dataframe(points)
+
+                st.write(f"Display stations that are closest to User selected points and their groundwater level history")
+
+                # Convert datetime objects to strings
+                start_date_str = start_date.strftime("%Y-%m-%d")
+                end_date_str = end_date.strftime("%Y-%m-%d")
+                pred_date_str = pred_date.strftime("%Y-%m-%d")
+
+                # find closest stations to the new points
+                user_lats=points['lat']
+                user_lons=points['lon']
+
+                all_stations = st.session_state.stations_df
+                st.dataframe(all_stations)
+
+
+                all_stations["ID"] = all_stations["ID"].str.split().str[-1].astype(int)
+                st.dataframe(all_stations)
+
+                for lat, lon in points[["lat","lon"]].values:
+                    dist = (all_stations["lat"] - lat)**2 + (all_stations["lon"] - lon)**2
+                    min_idx = dist.idxmin()
+                    closest_station = all_stations.loc[min_idx]
+                    st.dataframe(closest_station)
+                    closest_station['ID'] = 100
+
+                    gw_cs_df = pd.read_sql(f"SELECT * FROM gw_table WHERE station = {int(closest_station['ID'])} AND date BETWEEN '{start_date_bevor30}' AND '{start_date_str}'", engine)
+                    cs_pred_df = pd.read_sql(f"SELECT * FROM gw_table WHERE station = {int(closest_station['ID'])} AND date BETWEEN '{start_date_str}' AND '{pred_date_str}'", engine)
+
+                    st.subheader("Predictions")
+                    st.dataframe(gw_cs_df.set_index("date"))
+
+                    if not cs_pred_df.empty:
+                        st.subheader("Groundwater Level History")
+                        st.dataframe(cs_pred_df.set_index("date"))
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
                 payload = {
                     "points": st.session_state.get("new_points", []),
