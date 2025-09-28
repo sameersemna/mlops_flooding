@@ -32,7 +32,7 @@ def run_mlflow_server_from_config():
         "mlflow", "server",
         "--host", config['server']['host'],
         "--port", config['server']['port'],
-        "--backend-store-uri", backend_store_uri,
+        "--backend-store-uri", config['artifacts']['backend_store_uri'],
         "--default-artifact-root", config['artifacts']['default_artifact_root']
     ]
 
