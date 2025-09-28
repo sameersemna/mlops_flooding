@@ -210,7 +210,8 @@ if page == pages[1]:
 # --- New Page: Train & Predict ---
 if page == "Train & Predict":
     st.header("Train & Predict Groundwater Levels")
-    df_stations = pd.read_sql("SELECT id, lat, lon, height, id as station_id FROM stations_meta ORDER BY id", engine)
+    subquery = "SELECT UNIQUE(station) FROM gw_table ORDER BY station"
+    df_stations = pd.read_sql(f"SELECT id, lat, lon, height, id AS station_id FROM stations_meta WHERE id IN ({subquery}) ORDER BY id", engine)
     df_stations = df_stations.set_index('station_id')
 
     # st.subheader(df_stations.iloc[1]['lat'])
@@ -223,7 +224,7 @@ if page == "Train & Predict":
         station_id_select = st.multiselect(
             "Choose a Station:",
             df_stations,
-            max_selections=3,
+            max_selections=1,
             format_func=lambda x: (
                 f"Station No. {x} "
                 f"({df_stations.loc[int(x), 'lat']}, "
