@@ -17,17 +17,25 @@ from models.predict_model import predict_station
 import mlflow
 from mlflow.tracking import MlflowClient
 import mlflow.sklearn
-import os
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import train_test_split
 from sklearn.metrics import accuracy_score
 import time
 import requests
 
+import logging
+from prometheus_fastapi_instrumentator import Instrumentator
+
 os.environ["GIT_PYTHON_REFRESH"] = "quiet"
 
 # FastAPI App initialization
 app = FastAPI()
+logger = logging.getLogger("fastapi_app")
+logger.setLevel(logging.INFO)
+
+# --- Initialize Prometheus Instrumentator ---
+# This automatically adds a /metrics endpoint and middleware to track requests.
+Instrumentator().instrument(app).expose(app)
 
 
 def get_db_connection():
