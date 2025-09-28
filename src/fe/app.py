@@ -2,7 +2,7 @@ import streamlit as st
 import requests
 import pandas as pd
 
-from constants import BACKEND_URL, DATA_TABLES, SQL_TABLE_LIMIT_DEFAULT, TITLE, get_engine
+from constants import BACKEND_URL, DATA_TABLES, SQL_TABLE_LIMIT_DEFAULT, TITLE, BACKEND_PORT, get_engine
 from pathlib import Path
 # import io
 # import sys
@@ -14,6 +14,85 @@ from folium.plugins import MarkerCluster, Draw
 from datetime import datetime, date
 import time
 from user_interface import run_user_interface
+import logging
+import threading
+import time
+from prometheus_client import start_http_server, Counter, Gauge, CollectorRegistry
+
+# --- 1. Constants and Initialization Guards ---
+METRICS_PORT = 8502
+
+# Define a key for the session state to track initialization
+INIT_KEY = 'metrics_initialized'
+# Get the default Prometheus registry
+REGISTRY = CollectorRegistry()
+
+
+# --- 2. Custom Log Handler for Metrics ---
+class PrometheusLogHandler(logging.Handler):
+    """A log handler that increments the APP_LOG_ERRORS_TOTAL metric on errors."""
+    def __init__(self, error_counter):
+        super().__init__()
+        self.error_counter = error_counter
+
+    def emit(self, record):
+        if record.levelno >= logging.ERROR:
+            self.error_counter.inc()
+
+
+# --- 3. Initialization Logic (Runs ONLY ONCE) ---
+# This block uses st.session_state to ensure that metrics, logging,
+# and the metrics server are set up only on the first run.
+if INIT_KEY not in st.session_state:
+
+    # Define custom metrics using the explicit registry
+    # This metric counts how many times the Streamlit button is clicked
+    BUTTON_CLICKS_TOTAL = Counter(
+        'streamlit_button_clicks_total',
+        'Total number of times the primary button was clicked',
+        registry=REGISTRY # Use the specific registry
+    )
+    # This metric counts every time an ERROR level log is generated
+    APP_LOG_ERRORS_TOTAL = Counter(
+        'streamlit_app_log_errors_total',
+        'Total count of application log errors generated',
+        registry=REGISTRY # Use the specific registry
+    )
+
+    # Configure logger to use our custom handler
+    logger = logging.getLogger(__name__)
+    logger.setLevel(logging.INFO)
+
+    # Attach the custom handler using the defined metric
+    logger.addHandler(PrometheusLogHandler(APP_LOG_ERRORS_TOTAL))
+
+    # Start the metrics server
+    def start_metrics_server():
+        """Starts the Prometheus HTTP server in a non-blocking thread."""
+        try:
+            # Serve the metrics from our specific registry
+            start_http_server(METRICS_PORT, registry=REGISTRY)
+            print(f"Prometheus metrics server started on port {METRICS_PORT}")
+        except Exception as e:
+            # Handle the case if the port is already in use
+            print(f"Error starting metrics server (likely port in use): {e}")
+
+    # Start the server thread
+    thread = threading.Thread(target=start_metrics_server)
+    thread.daemon = True
+    thread.start()
+
+    # Store necessary objects in session state for access during script reruns
+    st.session_state[INIT_KEY] = {
+        'button_counter': BUTTON_CLICKS_TOTAL,
+        'logger': logger
+    }
+
+# --- 4. Streamlit UI Logic (Uses initialized objects from session state) ---
+
+# Retrieve initialized objects from session state
+BUTTON_CLICKS_TOTAL = st.session_state[INIT_KEY]['button_counter']
+logger = st.session_state[INIT_KEY]['logger']
 
 engine, _ = get_engine()
 
@@ -55,9 +134,32 @@ The goal of this project is to develop a system capable of analyzing weather and
     st.image(str(img_path), caption="High-level system architecture", use_column_width=True)
 
 
+    st.markdown(f"Streamlit Metrics available for scraping by Prometheus at `http://localhost:{METRICS_PORT}/metrics`")
+    st.markdown(f"FastAPI Metrics available for scraping by Prometheus at `http://localhost:{BACKEND_PORT}/metrics`")
+
+
 # --- Page 2 ---
 if page == pages[1]:
     st.header("Data")
+
+    from pathlib import Path
+    assets_dir = Path(__file__).parent / "assets"
+    img_options = {
+        "DWD grid (Berlin)": assets_dir / "dwd_grid_berlin.png",
+        "Groundwater stations": assets_dir / "groundwater_station_locations.png",
+    }
+
+    st.subheader("Maps")
+    choice = st.radio(
+        label="",
+        options=list(img_options.keys()),
+        horizontal=True,
+        label_visibility="collapsed",
+    )
+    st.image(str(img_options[choice]), caption=choice, use_column_width=True)
+
+
+
     st.title("Current Tables from Database")
 
     selected_table = st.selectbox(
@@ -111,41 +213,16 @@ if page == pages[1]:
         except requests.exceptions.RequestException as e:
             st.error(f"Failed to connect to the backend: {e}")
 
-# --- Page 5 ---
-if page == pages[4]:
-    st.header("Test")
-    st.title("Upload CSV to Database")
-    uploaded_file = st.file_uploader("Choose a CSV file", type="csv")
-
-    if uploaded_file is not None:
-        # To convert to a bytes-like object for the request
-        file_bytes = uploaded_file.read()
-        files = {'file': (uploaded_file.name, file_bytes, uploaded_file.type)}
-
-        try:
-            with st.spinner('Uploading and processing...'):
-                response = requests.post(f"{BACKEND_URL}/upload-csv",
-                                         files=files)
-
-            if response.status_code == 200:
-                st.success("CSV file successfully uploaded and data saved!")
-            else:
-                st.error(
-                    f"Error uploading file. Status code: {response.status_code}"
-                )
-            st.json(response.json())
-
-        except requests.exceptions.RequestException as e:
-            st.error(f"Failed to connect to the backend: {e}")
-
-    st.divider()
-
-
 # --- New Page: Train & Predict ---
 if page == "Train & Predict":
     st.header("Train & Predict Groundwater Levels")
-    df_stations = pd.read_sql("SELECT id AS STRING FROM stations_meta", engine)
+    subquery = "SELECT UNIQUE(station) FROM gw_table ORDER BY station"
+    df_stations = pd.read_sql(f"SELECT id, lat, lon, height, id AS station_id FROM stations_meta WHERE id IN ({subquery}) ORDER BY id", engine)
+    df_stations = df_stations.set_index('station_id')
 
+    # st.subheader(df_stations.iloc[1]['lat'])
+    # st.subheader(df_stations.iloc[2]['lon'])
+    # st.subheader(df_stations.iloc[3]['height'])
     st.subheader("Train Model")
     with st.form("train_form"):
         # station_ids = st.text_input("Station IDs (comma separated)",
@@ -153,8 +230,14 @@ if page == "Train & Predict":
         station_id_select = st.multiselect(
             "Choose a Station:",
             df_stations,
-            max_selections=3,
-            format_func=lambda x: f"Station No. {x}")
+            max_selections=1,
+            format_func=lambda x: (
+                f"Station No. {x} "
+                f"({df_stations.loc[int(x), 'lat']}, "
+                f"{df_stations.loc[int(x), 'lon']}) "
+                f"[Ht: {df_stations.loc[int(x), 'height']}]"
+            )
+        )
         start_date = st.text_input("Start Date (YYYY-MM-DD)",
                                    value="2022-01-01")
         end_date = st.text_input("End Date (YYYY-MM-DD)", value="2025-04-30")
@@ -191,7 +274,13 @@ if page == "Train & Predict":
         station_id_pred = st.selectbox(
             "Choose a Station:",
             df_stations,
-            format_func=lambda x: f"Station No. {x}")
+            format_func=lambda x: (
+                f"Station No. {x} "
+                f"({df_stations.loc[int(x), 'lat']}, "
+                f"{df_stations.loc[int(x), 'lon']}) "
+                f"[Ht: {df_stations.loc[int(x), 'height']}]"
+            )
+        )
         start_date_pred = st.text_input("Start Date (YYYY-MM-DD)",
                                         value="2025-01-01",
                                         key="pred_start")

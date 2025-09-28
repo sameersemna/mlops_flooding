@@ -13,7 +13,7 @@ from fe.constants import RESPONSE
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../src")))
 
 # Import the FastAPI app instance from the main file
-from main import app, get_db_connection, RESPONSE
+from main import app, get_db_connection
 
 # Create a test client for the FastAPI app
 client = TestClient(app)
@@ -40,7 +40,6 @@ def mock_db_connection():
 
 
 # --- Test Cases ---
-
 def test_read_posts(mock_db_connection):
     """
     Tests the /show_table endpoint to ensure it returns posts from the database.
