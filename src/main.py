@@ -46,6 +46,19 @@ def init_db():
         cursor = conn.cursor()
         cursor.execute("CREATE DATABASE IF NOT EXISTS mlops_database;")
         cursor.execute("CREATE DATABASE IF NOT EXISTS mlflow_db;")
+
+        # Use mlops_database and create pred_table if it doesn't exist
+        cursor.execute("USE mlops_database;")
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS pred_table (
+                date DATE NOT NULL,
+                station VARCHAR(50) NOT NULL,
+                day INT,
+                value FLOAT,
+                PRIMARY KEY (date, station, day)
+            );
+        """)
+
         conn.commit()
         cursor.close()
         conn.close()
