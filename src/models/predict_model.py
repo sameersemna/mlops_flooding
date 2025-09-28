@@ -6,6 +6,8 @@ from features.build_features import build_features
 from models.utils import load_training_data, load_model_from_registry, load_model_from_local_path
 from data.make_dataset import get_engine
 import sys
+from sqlalchemy.dialects.mysql import insert
+from sqlalchemy import Table, MetaData
 
 PREDICTION_HORIZON = 7  # Predict next 7 days
 
@@ -29,14 +31,56 @@ def predict_station(station_id,
                 mlflow.log_metric(f"{day}_RMSE", m["RMSE"])
                 mlflow.log_metric(f"{day}_MAE", m["MAE"])
                 mlflow.log_metric(f"{day}_R2", m["R2"])
-
+                run = mlflow.active_run()
+                print("Active run_id: {}".format(run.info.run_id))
     engine, _ = get_engine()
     pred_table = pd.DataFrame(results[0])
-    pred_table['station_id'] = station_id
+    pred_table['station'] = station_id
     pred_table['date'] = gw_df.index[-len(pred_table):].values
+    pred_table = pred_table.melt(
+        id_vars=["date", "station"],  # keep these fixed
+        value_vars=[
+            "day_1", "day_2", "day_3", "day_4", "day_5", "day_6", "day_7"
+        ],  # columns to unpivot
+        var_name="day",  # new column for former column names
+        value_name="value"  # new column for values
+    )
 
-    pred_table.to_sql('pred_table', engine, if_exists='replace', index=False)
+    pred_table["day"] = pred_table["day"].str.replace("day_", "").astype(int)
+    upsert_pred_table(pred_table, 'pred_table', engine)
+    # pred_table.to_sql('pred_table', engine, if_exists='replace', index=False)
     return results
+
+
+def upsert_pred_table(df, table_name, engine):
+    """
+    Inserts or updates prediction records in the specified database table.
+
+    For each row in the provided DataFrame, this function attempts to insert a new record into the table.
+    If a record with the same 'date' and 'station' already exists, it updates the 'value' field instead.
+
+    Args:
+        df (pandas.DataFrame): DataFrame containing the prediction data with columns 'date', 'station', and 'value'.
+        table_name (str): Name of the target database table.
+        engine (sqlalchemy.engine.Engine): SQLAlchemy Engine object for database connection.
+
+    Returns:
+        None
+
+    Note:
+        This function uses an upsert (insert or update) operation based on the combination of 'date' and 'station' as unique keys.
+    """
+    metadata = MetaData()
+    table = Table(table_name, metadata, autoload_with=engine)
+
+    with engine.begin() as conn:
+        for _, row in df.iterrows():
+            stmt = insert(table).values(date=row['date'],
+                                        station=row['station'],
+                                        day=row['day'],
+                                        value=row['value'])
+            stmt = stmt.on_duplicate_key_update(value=stmt.inserted.value)
+            conn.execute(stmt)
 
 
 def predict(model, X, y=None):
@@ -94,9 +138,10 @@ if __name__ == "__main__":
     model = load_model_from_registry(f"model_station_{station_id}")
     # model = load_model_from_local_path(
     #     model_dir="./mlruns/models/my_model/version-1")
-    preds, metrics = predict_station(station_id=station_id,
-                                     model=model,
-                                     start_date=start_date,
-                                     end_date=end_date,
-                                     log_to_mlflow=True)
+    #preds, metrics =
+    predict_station(station_id=station_id,
+                    model=model,
+                    start_date=start_date,
+                    end_date=end_date,
+                    log_to_mlflow=True)
     print("Prediction complete.")
