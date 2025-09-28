@@ -1,13 +1,15 @@
 import streamlit as st
 import requests
 import pandas as pd
+
+from constants import BACKEND_URL, DATA_TABLES, SQL_TABLE_LIMIT_DEFAULT, TITLE, get_engine
 from pathlib import Path
 # import io
 # import sys
 # sys.path.append("..")
 # sys.path.append('../src')
 
-from constants import BACKEND_URL, DATA_TABLES, SQL_TABLE_LIMIT_DEFAULT, TITLE
+engine, _ = get_engine()
 
 st.set_page_config(
     page_title=TITLE,
@@ -74,11 +76,11 @@ if page == pages[1]:
                     st.dataframe(df)
                 else:
                     st.info(
-                        "No posts found in the database. Upload a CSV file above."
+                        "No data found in the database. Upload a CSV file above."
                     )
             else:
                 st.error(
-                    f"Error fetching posts. Status code: {response.status_code}"
+                    f"Error fetching data. Status code: {response.status_code}"
                 )
                 st.json(response.json())
 
@@ -136,11 +138,17 @@ if page == pages[4]:
 # --- New Page: Train & Predict ---
 if page == "Train & Predict":
     st.header("Train & Predict Groundwater Levels")
+    df_stations = pd.read_sql("SELECT id AS STRING FROM stations_meta", engine)
 
     st.subheader("Train Model")
     with st.form("train_form"):
-        station_ids = st.text_input("Station IDs (comma separated)",
-                                    value="100")
+        # station_ids = st.text_input("Station IDs (comma separated)",
+        #                             value="100")
+        station_id_select = st.multiselect(
+            "Choose a Station:",
+            df_stations,
+            max_selections=3,
+            format_func=lambda x: f"Station No. {x}")
         start_date = st.text_input("Start Date (YYYY-MM-DD)",
                                    value="2022-01-01")
         end_date = st.text_input("End Date (YYYY-MM-DD)", value="2025-04-30")
@@ -150,27 +158,34 @@ if page == "Train & Predict":
                                     value=0.2)
         submitted_train = st.form_submit_button("Train Model")
 
-    if submitted_train:
-        try:
-            ids = [int(s.strip()) for s in station_ids.split(",") if s.strip()]
-            payload = {
-                "station_ids": ids,
-                "start_date": start_date,
-                "end_date": end_date,
-                "test_size": test_size
-            }
-            with st.spinner("Training model..."):
-                response = requests.post(f"{BACKEND_URL}/train", json=payload)
-            st.write("Response:")
-            st.json(response.json())
-        except Exception as e:
-            st.error(f"Training request failed: {e}")
+        if station_id_select and submitted_train:
+            try:
+                # station_ids = [str(item) for item in station_id_select]
+                # station_ids = ",".join(station_ids)
+                # ids = [int(s.strip()) for s in station_ids.split(",") if s.strip()]
+                ids = station_ids = [str(item) for item in station_id_select]
+                payload = {
+                    "station_ids": ids,
+                    "start_date": start_date,
+                    "end_date": end_date,
+                    "test_size": test_size
+                }
+                with st.spinner("Training model..."):
+                    response = requests.post(f"{BACKEND_URL}/train", json=payload)
+                st.write("Response:")
+                st.json(response.json())
+            except Exception as e:
+                st.error(f"Training request failed: {e}")
 
     st.divider()
 
     st.subheader("Predict Groundwater Levels")
     with st.form("predict_form"):
-        station_id_pred = st.number_input("Station ID", min_value=0, value=100)
+        # station_id_pred = st.number_input("Station ID", min_value=0, value=100)
+        station_id_pred = st.selectbox(
+            "Choose a Station:",
+            df_stations,
+            format_func=lambda x: f"Station No. {x}")
         start_date_pred = st.text_input("Start Date (YYYY-MM-DD)",
                                         value="2025-01-01",
                                         key="pred_start")

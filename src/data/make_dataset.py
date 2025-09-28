@@ -1,17 +1,8 @@
-import sys
-import os
-# Add project root to Python path
-# project_root = os.path.abspath(
-#     os.path.join(os.path.dirname(__file__), '..', '..'))
-# if project_root not in sys.path:
-#     sys.path.insert(0, project_root)
-
 import pandas as pd
 import xarray as xr
-from sqlalchemy import create_engine, text, DateTime
 
 from utils import data_loading_wasserportal, helpers
-from fe.constants import DATABASE_URL, DATE_END, DATE_START
+from fe.constants import DATE_END, DATE_START, get_engine
 
 config_groundwater = {
     'thema': 'gws',
@@ -20,25 +11,6 @@ config_groundwater = {
     "anzeige": "d",
     "smode": "c"
 }
-
-
-def get_engine():
-    messages = []
-    engine = create_engine(DATABASE_URL, pool_pre_ping=True)
-
-    try:
-        with engine.connect() as conn:
-            result = conn.execute(text("SELECT 1"))
-            message = "✅ Connected to MySQL, test query result:", result.scalar(
-            )
-            print(message)
-            messages.append(message)
-    except Exception as e:
-        message = "❌ Connection failed:", e
-        print(message)
-        messages.append(message)
-
-    return engine, messages
 
 
 def fetch_wasserportal(num_stations=20):

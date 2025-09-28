@@ -4,7 +4,7 @@ import pandas as pd
 from sklearn.metrics import mean_squared_error, mean_absolute_error, r2_score
 from features.build_features import build_features
 from models.utils import load_training_data, load_model_from_registry, load_model_from_local_path
-from data.make_dataset import get_engine
+from fe.constants import get_engine
 import sys
 
 PREDICTION_HORIZON = 7  # Predict next 7 days
