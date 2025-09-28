@@ -2,12 +2,91 @@ import streamlit as st
 import requests
 import pandas as pd
 
-from constants import BACKEND_URL, DATA_TABLES, SQL_TABLE_LIMIT_DEFAULT, TITLE, get_engine
+from constants import BACKEND_URL, DATA_TABLES, SQL_TABLE_LIMIT_DEFAULT, TITLE, BACKEND_PORT, get_engine
 from pathlib import Path
 # import io
 # import sys
 # sys.path.append("..")
 # sys.path.append('../src')
+import logging
+import threading
+import time
+from prometheus_client import start_http_server, Counter, Gauge, CollectorRegistry
+
+# --- 1. Constants and Initialization Guards ---
+METRICS_PORT = 8502
+
+# Define a key for the session state to track initialization
+INIT_KEY = 'metrics_initialized'
+# Get the default Prometheus registry
+REGISTRY = CollectorRegistry() 
+
+
+# --- 2. Custom Log Handler for Metrics ---
+class PrometheusLogHandler(logging.Handler):
+    """A log handler that increments the APP_LOG_ERRORS_TOTAL metric on errors."""
+    def __init__(self, error_counter):
+        super().__init__()
+        self.error_counter = error_counter
+        
+    def emit(self, record):
+        if record.levelno >= logging.ERROR:
+            self.error_counter.inc()
+
+
+# --- 3. Initialization Logic (Runs ONLY ONCE) ---
+# This block uses st.session_state to ensure that metrics, logging, 
+# and the metrics server are set up only on the first run.
+if INIT_KEY not in st.session_state:
+    
+    # Define custom metrics using the explicit registry
+    # This metric counts how many times the Streamlit button is clicked
+    BUTTON_CLICKS_TOTAL = Counter(
+        'streamlit_button_clicks_total', 
+        'Total number of times the primary button was clicked',
+        registry=REGISTRY # Use the specific registry
+    )
+    # This metric counts every time an ERROR level log is generated
+    APP_LOG_ERRORS_TOTAL = Counter(
+        'streamlit_app_log_errors_total', 
+        'Total count of application log errors generated',
+        registry=REGISTRY # Use the specific registry
+    )
+
+    # Configure logger to use our custom handler
+    logger = logging.getLogger(__name__)
+    logger.setLevel(logging.INFO)
+    
+    # Attach the custom handler using the defined metric
+    logger.addHandler(PrometheusLogHandler(APP_LOG_ERRORS_TOTAL))
+    
+    # Start the metrics server
+    def start_metrics_server():
+        """Starts the Prometheus HTTP server in a non-blocking thread."""
+        try:
+            # Serve the metrics from our specific registry
+            start_http_server(METRICS_PORT, registry=REGISTRY) 
+            print(f"Prometheus metrics server started on port {METRICS_PORT}")
+        except Exception as e:
+            # Handle the case if the port is already in use
+            print(f"Error starting metrics server (likely port in use): {e}")
+
+    # Start the server thread
+    thread = threading.Thread(target=start_metrics_server)
+    thread.daemon = True
+    thread.start()
+
+    # Store necessary objects in session state for access during script reruns
+    st.session_state[INIT_KEY] = {
+        'button_counter': BUTTON_CLICKS_TOTAL,
+        'logger': logger
+    }
+
+# --- 4. Streamlit UI Logic (Uses initialized objects from session state) ---
+
+# Retrieve initialized objects from session state
+BUTTON_CLICKS_TOTAL = st.session_state[INIT_KEY]['button_counter']
+logger = st.session_state[INIT_KEY]['logger']
 
 engine, _ = get_engine()
 
@@ -47,6 +126,10 @@ The goal of this project is to develop a system capable of analyzing weather and
 
     img_path = Path(__file__).parent / "assets" / "architecture.jpg"
     st.image(str(img_path), caption="High-level system architecture", use_column_width=True)
+
+
+    st.markdown(f"Streamlit Metrics available for scraping by Prometheus at `http://localhost:{METRICS_PORT}/metrics`")
+    st.markdown(f"FastAPI Metrics available for scraping by Prometheus at `http://localhost:{BACKEND_PORT}/metrics`")
 
 
 # --- Page 2 ---

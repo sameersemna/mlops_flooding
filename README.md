@@ -93,5 +93,7 @@ The Streamlit app is configured to use the internal Docker service name `backend
 
 FastAPI docs: http://localhost:8000/redoc
 ML Flow: http://localhost:5000/
+Grafana: http://localhost:3000/ (UN: admin, PW: admin)
+Prometheus: http://localhost:9090/
 
-SkySQL is used as a Cloud resource for MySQL compatible MariaDB
+AWS/SkySQL is used as a Cloud resource for MySQL compatible MariaDB (Credentials to be added in .env)
