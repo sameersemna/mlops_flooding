@@ -47,7 +47,6 @@ The goal of this project is to develop a system capable of analyzing weather and
     st.image(str(img_path), caption="High-level system architecture", use_column_width=True)
 
 
-
 # --- Page 2 ---
 if page == pages[1]:
     st.header("Data")
