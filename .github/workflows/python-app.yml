@@ -37,3 +37,5 @@ jobs:
     - name: Test with pytest
       run: |
         pytest
+      env:
+        MLFLOW_TRACKING_URI: .
