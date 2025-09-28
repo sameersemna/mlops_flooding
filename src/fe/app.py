@@ -21,7 +21,7 @@ st.set_page_config(
 st.title(TITLE)
 st.sidebar.title("Table of contents")
 pages = [
-    "Intro", "Data", "Vizualization", "Modelling", "Test", "Train & Predict"
+    "Intro", "Data", "Vizualization", "Modelling", "Train & Predict"
 ]
 page = st.sidebar.radio("Go to", pages)
 
@@ -105,41 +105,15 @@ if page == pages[1]:
         except requests.exceptions.RequestException as e:
             st.error(f"Failed to connect to the backend: {e}")
 
-# --- Page 5 ---
-if page == pages[4]:
-    st.header("Test")
-    st.title("Upload CSV to Database")
-    uploaded_file = st.file_uploader("Choose a CSV file", type="csv")
-
-    if uploaded_file is not None:
-        # To convert to a bytes-like object for the request
-        file_bytes = uploaded_file.read()
-        files = {'file': (uploaded_file.name, file_bytes, uploaded_file.type)}
-
-        try:
-            with st.spinner('Uploading and processing...'):
-                response = requests.post(f"{BACKEND_URL}/upload-csv",
-                                         files=files)
-
-            if response.status_code == 200:
-                st.success("CSV file successfully uploaded and data saved!")
-            else:
-                st.error(
-                    f"Error uploading file. Status code: {response.status_code}"
-                )
-            st.json(response.json())
-
-        except requests.exceptions.RequestException as e:
-            st.error(f"Failed to connect to the backend: {e}")
-
-    st.divider()
-
-
 # --- New Page: Train & Predict ---
 if page == "Train & Predict":
     st.header("Train & Predict Groundwater Levels")
-    df_stations = pd.read_sql("SELECT id AS STRING FROM stations_meta", engine)
+    df_stations = pd.read_sql("SELECT id, lat, lon, height, id as station_id FROM stations_meta ORDER BY id", engine)
+    df_stations = df_stations.set_index('station_id')
 
+    # st.subheader(df_stations.iloc[1]['lat'])
+    # st.subheader(df_stations.iloc[2]['lon'])
+    # st.subheader(df_stations.iloc[3]['height'])
     st.subheader("Train Model")
     with st.form("train_form"):
         # station_ids = st.text_input("Station IDs (comma separated)",
@@ -148,7 +122,13 @@ if page == "Train & Predict":
             "Choose a Station:",
             df_stations,
             max_selections=3,
-            format_func=lambda x: f"Station No. {x}")
+            format_func=lambda x: (
+                f"Station No. {x} "
+                f"({df_stations.loc[int(x), 'lat']}, "
+                f"{df_stations.loc[int(x), 'lon']}) "
+                f"[Ht: {df_stations.loc[int(x), 'height']}]"
+            )
+        )
         start_date = st.text_input("Start Date (YYYY-MM-DD)",
                                    value="2022-01-01")
         end_date = st.text_input("End Date (YYYY-MM-DD)", value="2025-04-30")
@@ -184,8 +164,14 @@ if page == "Train & Predict":
         # station_id_pred = st.number_input("Station ID", min_value=0, value=100)
         station_id_pred = st.selectbox(
             "Choose a Station:",
-            df_stations,
-            format_func=lambda x: f"Station No. {x}")
+            df_stations,            
+            format_func=lambda x: (
+                f"Station No. {x} "
+                f"({df_stations.loc[int(x), 'lat']}, "
+                f"{df_stations.loc[int(x), 'lon']}) "
+                f"[Ht: {df_stations.loc[int(x), 'height']}]"
+            )
+        )
         start_date_pred = st.text_input("Start Date (YYYY-MM-DD)",
                                         value="2025-01-01",
                                         key="pred_start")
