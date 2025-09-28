@@ -1,7 +1,9 @@
 import streamlit as st
 import requests
 import pandas as pd
+
 from constants import BACKEND_URL, DATA_TABLES, SQL_TABLE_LIMIT_DEFAULT, TITLE, get_engine
+from pathlib import Path
 # import io
 # import sys
 # sys.path.append("..")
@@ -25,13 +27,27 @@ page = st.sidebar.radio("Go to", pages)
 
 # --- Page 1 ---
 if page == pages[0]:
-    st.title(TITLE)
-    st.markdown("""
-        This application demonstrates a three-tier architecture using Docker Compose:
-        - **MySQL** database for data storage.
-        - **FastAPI** backend for data retrieval and processing.
-        - **Streamlit** frontend for a user interface.
-        """)
+
+    st.subheader("Project Objective")
+    st.markdown(
+        """
+The goal of this project is to develop a system capable of analyzing weather and groundwater time series data in Berlin in order to detect potential basement flooding risks. Based on this analysis, users will receive early alerts, allowing them to take preventive actions (e.g., removing valuables or equipment from basements).
+
+**To achieve this, two main datasets have been used:**
+
+- **Daily precipitation levels on a 1 km grid** from the DWD Precipitation Data portal. This dataset provides daily rainfall measurements at a high spatial resolution (1 km²) across the Berlin area. These data help identify spatial and temporal rainfall patterns that may be linked to extreme weather events.
+
+- **Groundwater measurements at 892 stations** from the Berlin Groundwater Measurements portal. This dataset contains daily groundwater level recordings from 892 stations throughout Berlin. These values are essential for assessing how groundwater levels respond to rainfall events, which can help model potential soil saturation and flooding conditions.
+        """
+    )
+
+    
+    st.divider()
+    st.subheader("Project Architecture")  
+
+    img_path = Path(__file__).parent / "assets" / "architecture.jpg"
+    st.image(str(img_path), caption="High-level system architecture", use_column_width=True)
+
 
 # --- Page 2 ---
 if page == pages[1]:
