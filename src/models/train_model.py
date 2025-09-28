@@ -3,13 +3,14 @@ import numpy as np
 import xgboost as xgb
 import datetime
 from sklearn.multioutput import MultiOutputRegressor
-from data.make_dataset import get_engine
+from fe.constants import get_engine
 from features.build_features import build_features
 from models.utils import load_training_data
 from models.predict_model import predict
 import sys
 import mlflow
 import mlflow.sklearn  # or mlflow.xgboost, depending on how you want to log
+import flow.common
 
 # --------------------------
 # CONFIGURATION
@@ -31,7 +32,7 @@ def train(station_ids, start_date, end_date, test_size=0):
     gw_df, precip_df = load_training_data(station_ids, start_date, end_date)
 
     # Start MLFlow tracking
-    mlflow.set_tracking_uri("http://127.0.0.1:5000")
+    mlflow.set_tracking_uri(flow.common.tracking_uri)
     experiment_name = "Groundwater_Prediction"
     experiment_id = setup_experiment(experiment_name)
     print(f"Using experiment_id={experiment_id} for {experiment_name}")
