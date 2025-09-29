@@ -20,6 +20,8 @@ from sklearn.model_selection import train_test_split
 from sklearn.metrics import accuracy_score
 import time
 import requests
+import json
+from typing import List, Dict
 
 import logging
 from prometheus_fastapi_instrumentator import Instrumentator
@@ -301,3 +303,63 @@ def predict_endpoint(station_id: int, start_date: str, end_date: str):
             return {"predictions": predictions}
     except Exception as e:
         return {"error": f"An error occurred during prediction: {e}"}
+
+
+
+
+# numy type --> Python type
+def df_to_json_safe(df: pd.DataFrame) -> list:
+    """
+    Convert a pandas DataFrame to a JSON-serializable list of dicts
+    suitable for FastAPI responses.
+
+    Faster column-wise conversion:
+      - numpy integers -> Python int
+      - numpy floats   -> Python float
+      - datetime       -> ISO string
+      - strings/booleans remain unchanged
+    """
+    return json.loads(df.to_json(orient="records", date_format="iso"))
+
+from data.make_dataset import get_engine
+
+@app.get("/load_station_meta")
+def load_station_meta_from_db():
+    engine, _ = get_engine()
+    try:
+        stations_df = pd.read_sql("SELECT * FROM stations_meta",engine) # numpy type
+        return df_to_json_safe(stations_df)
+    except Exception as e:
+        print(f"Error loading stations_meta: {e}")
+
+
+
+class DateRange(BaseModel):
+    start_date: str
+    end_date: str
+
+class UploadPayload(BaseModel):
+    points: List[Dict] = []       # each point can be a dict with lat/lon/ID etc.
+    date_range: DateRange
+
+
+@app.post("/fetch_predictions")
+def fetch_predictions_from_db(payload: UploadPayload):
+    start_date = payload.date_range.start_date
+    end_date = payload.date_range.end_date
+    points = payload.points
+
+    print(points)
+    print(start_date)
+    print(end_date)
+
+    engine, _ = get_engine()
+    print(engine)
+    try:
+        predictions_df = pd.read_sql(f"SELECT * FROM gw_table WHERE date BETWEEN '{start_date}' AND '{end_date}'",engine) # numpy type
+        predictions = df_to_json_safe(predictions_df)
+        metrics_df = pd.read_sql(f"SELECT * FROM stations_meta WHERE ID BETWEEN 100 AND 105",engine) # numpy type
+        metrics = df_to_json_safe(metrics_df)
+        return {"predictions": predictions, "history": metrics}
+    except Exception as e:
+        print(f"Error fetching predictions: {e}")
