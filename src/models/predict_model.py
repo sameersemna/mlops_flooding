@@ -58,43 +58,6 @@ def predict_station(station_id,
     # pred_table.to_sql('pred_table', engine, if_exists='replace', index=False)
     return results
 
-
-def upsert_pred_table0(df, table_name, engine):
-    """
-    Inserts or updates prediction records in the specified database table.
-
-    For each row in the provided DataFrame, this function attempts to insert a new record into the table.
-    If a record with the same 'date' and 'station' already exists, it updates the 'value' field instead.
-
-    Args:
-        df (pandas.DataFrame): DataFrame containing the prediction data with columns 'date', 'station', and 'value'.
-        table_name (str): Name of the target database table.
-        engine (sqlalchemy.engine.Engine): SQLAlchemy Engine object for database connection.
-
-    Returns:
-        None
-
-    Note:
-        This function uses an upsert (insert or update) operation based on the combination of 'date' and 'station' as unique keys.
-    """
-    metadata = MetaData()
-    table = Table(table_name, metadata, autoload_with=engine)
-
-    try:
-        with engine.begin() as conn:
-            for _, row in df.iterrows():
-                stmt = insert(table).values(date=row['date'],
-                                            station=row['station'],
-                                            day=row['day'],
-                                            value=row['value'])
-                stmt = stmt.on_duplicate_key_update(value=stmt.inserted.value)
-                conn.execute(stmt)
-            conn.commit()
-            conn.close()
-    except Exception as e:
-        message = "❌ Connection failed:", e
-        print(message)
-
 def upsert_pred_table(df: pd.DataFrame, table_name: str, engine: Engine):
     """
     Inserts or updates prediction records in the specified database table using 
