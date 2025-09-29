@@ -26,7 +26,6 @@ N_PRCP_LAGS = 4
 SEASONALITY = True
 PREDICTION_HORIZON = 7  # Predict next 7 days
 
-
 def train(station_ids, start_date, end_date, test_size=0):
     """
     Trains a model for multiple stations using groundwater and precipitation data.
@@ -146,7 +145,6 @@ def train(station_ids, start_date, end_date, test_size=0):
             # result = mlflow.register_model(
             #     model_uri=f"runs:/{run.info.run_id}/model", name="my_model")
             return model, metrics, y_pred, y_test  #, result
-
 
 def setup_experiment(exp_name):
     experiment = mlflow.get_experiment_by_name(exp_name)

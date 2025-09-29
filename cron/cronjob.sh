@@ -35,8 +35,9 @@ HEADER=$(head -n 1 "$STATIONS_FILE")
 echo "Header Row: $HEADER" | tee -a "$LOG_FILE"
 echo "------------------------------------------------------" | tee -a "$LOG_FILE"
 
-tail -n +2 "$STATIONS_FILE" | while IFS="$DELIMITER" read -r ID lat lon height
-do
+SHUFFLED_DATA=$(tail -n +2 "$STATIONS_FILE" | shuf)
+
+while IFS="$DELIMITER" read -r ID lat lon height; do
     TIMESTAMP=$(date +%Y-%m-%d\ %H:%M:%S)
     LOG_MESSAGE_INFO="[$TIMESTAMP] INFO: Processing $ID | $lat , $lon Ht: $height"
     echo "------------------------------------------------------" | tee -a "$LOG_FILE"
@@ -51,7 +52,7 @@ do
     echo "---------------------------------------------- PREDICT" | tee -a "$LOG_FILE"
     $PYTHON $MLFLOW_PREDICT $ID $DATE_START $DATE_END | tee -a "$LOG_FILE"
     sleep 5
-done
+done <<< "$SHUFFLED_DATA"
 
 EXIT_CODE=$?
 
