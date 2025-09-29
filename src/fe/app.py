@@ -4,19 +4,14 @@ import pandas as pd
 
 from constants import BACKEND_URL, DATA_TABLES, SQL_TABLE_LIMIT_DEFAULT, TITLE, BACKEND_PORT, get_engine
 from pathlib import Path
-# import io
-# import sys
-# sys.path.append("..")
-# sys.path.append('../src')
-from streamlit_folium import st_folium
-import folium
-from folium.plugins import MarkerCluster, Draw
-from datetime import datetime, date
-import time
+# from streamlit_folium import st_folium
+# import folium
+# from folium.plugins import MarkerCluster, Draw
+# from datetime import datetime, date
+# import time
 from user_interface import run_user_interface
 import logging
 import threading
-import time
 from prometheus_client import start_http_server, Counter, Gauge, CollectorRegistry
 
 # --- 1. Constants and Initialization Guards ---
@@ -139,7 +134,6 @@ The goal of this project is to develop a system capable of analyzing weather and
 if page == pages[1]:
     st.header("Data Sources")
 
-    from pathlib import Path
     assets_dir = Path(__file__).parent / "assets"
     img_options = {
         "DWD grid (Berlin)": assets_dir / "dwd_grid_berlin.png",

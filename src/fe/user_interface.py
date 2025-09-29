@@ -1,15 +1,10 @@
 import streamlit as st
-import requests
 import pandas as pd
-# import io
-# import sys
-# sys.path.append("..")
-# sys.path.append('../src')
 from streamlit_folium import st_folium
 import folium
 from folium.plugins import MarkerCluster, Draw
-from datetime import datetime, date,timedelta
-
+from datetime import date,timedelta
+import plotly.graph_objs as go
 from constants import BACKEND_URL, DATA_TABLES, get_engine
 
 
@@ -80,6 +75,7 @@ def run_user_interface():
             st.session_state.last_added_point = None
 
     # ---------- CREATE MAP FUNCTION ----------
+    @st.cache_data
     def create_map(stations, user_points):
         m = folium.Map(location=[52.52, 13.405], zoom_start=12, tiles="OpenStreetMap")
 
@@ -410,9 +406,7 @@ def run_user_interface():
         st.info("Select at least one point and a date range to fetch predictions.")
 
 
-
-import plotly.graph_objs as go
-
+@st.cache_data
 def create_obs_pred_fig(obs_df, pred_df, y_range=None, title="Observations vs Predictions"):
     """
     Plot observations and predictions in different colors in Streamlit.
@@ -475,7 +469,7 @@ def create_obs_pred_fig(obs_df, pred_df, y_range=None, title="Observations vs Pr
 
     return fig
 
-
+@st.cache_data
 def plot_multiple_stations(obs_df, pred_df, y_range=None, title="Observations vs Predictions", height=600):
     """
     Plot multiple stations with observations and predictions in different colors.
