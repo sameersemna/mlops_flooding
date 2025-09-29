@@ -1,6 +1,7 @@
 import os
 from dotenv import load_dotenv
 from sqlalchemy import create_engine, text
+import mysql.connector
 
 DIR_FE = os.path.dirname(os.path.abspath(__file__))
 DIR_SRC = os.path.join(DIR_FE, '../..')
@@ -52,13 +53,20 @@ MLFLOW_TRACKING_URI = "http://backend:5000"
 
 def get_engine():
     messages = []
-    engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+    engine = create_engine(
+        DATABASE_URL, 
+        pool_pre_ping=True,
+        pool_recycle=3600,
+        pool_size=10,
+        max_overflow=5
+    )
 
     try:
         with engine.connect() as conn:
-            result = conn.execute(text("SELECT 1"))
-            message = "✅ Connected to MySQL, test query result:", result.scalar(
-            )
+            message = "✅ Connected to MySQL"
+            # result = conn.execute(text("SELECT 1"))
+            # message = "✅ Connected to MySQL, test query result:", result.scalar(
+            # )
             print(message)
             messages.append(message)
     except Exception as e:
@@ -67,3 +75,33 @@ def get_engine():
         messages.append(message)
 
     return engine, messages
+
+def execute_query_safely(query, params=None):
+    """
+    Executes a query using the 'with' statement for guaranteed connection closure.
+    This prevents idle, unclosed connections from accumulating.
+    """
+    print(f"Executing query: {query.strip()[:50]}...")
+    
+    # The 'with' statement handles the connection opening and closing automatically.
+    # If an error occurs, the connection is still guaranteed to close.
+    try:
+        with mysql.connector.connect(**DB_CONFIG) as conn:
+            # We also use 'with' for the cursor for automatic release of cursor resources.
+            with conn.cursor() as cursor:
+                cursor.execute(query, params or ())
+                
+                # If it's a SELECT query, fetch results
+                if query.strip().upper().startswith('SELECT'):
+                    results = cursor.fetchall()
+                    return results
+                
+                # For INSERT/UPDATE/DELETE, commit the changes
+                conn.commit()
+                print("Query executed and committed successfully.")
+                return None
+                
+    except mysql.connector.Error as err:
+        print(f"Database Error: {err}")
+        # Connection is still closed even on error due to the 'with' block
+        return None
