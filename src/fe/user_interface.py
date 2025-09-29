@@ -373,13 +373,14 @@ def run_user_interface():
                 obs_df_list = []
                 pred_df_list = []
                 pred_df_list2 = []
+                pred_df_list3 = []
                 i=0
                 for lat, lon in points[["lat","lon"]].values:
                     dist = (all_stations["lat"] - lat)**2 + (all_stations["lon"] - lon)**2
                     min_idx = dist.idxmin()
                     closest_station = all_stations.loc[min_idx]
                     nearby_stations.append(closest_station)
-                    # closest_station['ID'] = 100
+                    # closest_station['ID'] = 100 + i
                     points.loc[i, 'Closest Station ID'] = closest_station['ID']
                     points.loc[i, 'height'] = closest_station['height']
                     i+=1
@@ -389,8 +390,10 @@ def run_user_interface():
                     cs_pred_df2 = pd.read_sql(f"SELECT * FROM pred_table WHERE station = {int(closest_station['ID'])} AND date = '{start_date_str}'", engine)
                     cs_pred_df2["day"] = cs_pred_df2["date"] + pd.to_timedelta(cs_pred_df2["day"].astype(int), unit='d')
                     cs_pred_df2.drop(columns=["date"], inplace=True)
-                    cs_pred_df2.rename(columns={"day": "date"}, inplace=True)
-                    cs_pred_df2 = cs_pred_df2.pivot(index='station', columns='date', values='value')
+                    cs_pred_df2.rename(columns={"day": "date"}, inplace=True) # columns: date, station, value
+                    cs_pred_df2["station"] = cs_pred_df2["station"].astype(int)
+                    # st.dataframe(cs_pred_df2)
+                    cs_pred_df3 = cs_pred_df2.pivot(index='station', columns='date', values='value') # columns are the dates
 
                     # Create new names
                     # new_names = {f"day_{i}": (start_date + timedelta(days=i)).strftime("%Y-%m-%d")
@@ -398,29 +401,19 @@ def run_user_interface():
                     # # # Rename columns
                     # cs_pred_df2 = cs_pred_df2.rename(columns=new_names)
 
-
-
-
-                    # st.subheader("Groundwater Level History:")
-                    # st.dataframe(gw_cs_df.set_index("date"))
-
-                    # if not cs_pred_df.empty:
-                    #     st.subheader("Predicted Groundwater Level (7 days):")
-                    #     st.dataframe(cs_pred_df.set_index("date"))
-
                     obs_df_list.append(gw_cs_df)
                     pred_df_list.append(cs_pred_df)
-                    pred_df_list2.append(cs_pred_df2)
+                    pred_df_list2.append(cs_pred_df2) # columns: date, station, value
+                    pred_df_list3.append(cs_pred_df3) # columns are the dates
 
                 # st.dataframe(points)
-                gw_cs_df_all = pd.concat(obs_df_list)
-                cs_pred_df_all = pd.concat(pred_df_list)
-                cs_pred_df_all2 = pd.concat(pred_df_list2)
                 # cache results in session_state so we don’t recompute on every choice change
                 st.session_state["points_df"] = points
                 st.session_state["gw_cs_df_all"] = pd.concat(obs_df_list)
                 st.session_state["cs_pred_df_all"] = pd.concat(pred_df_list)
                 st.session_state["cs_pred_df_all2"] = pd.concat(pred_df_list2)
+                st.session_state["cs_pred_df_all3"] = pd.concat(pred_df_list3)
+
 
     else:
         st.info("Select at least one point and a date range to fetch predictions.")
@@ -430,18 +423,19 @@ def run_user_interface():
         points = st.session_state["points_df"]
         gw_cs_df_all = st.session_state["gw_cs_df_all"]
         cs_pred_df_all = st.session_state["cs_pred_df_all"]
-        cs_pred_df_all2 = st.session_state["cs_pred_df_all2"]
+        cs_pred_df_all2 = st.session_state["cs_pred_df_all2"] # columns: date, station, value
+        cs_pred_df_all3 = st.session_state["cs_pred_df_all3"] # only one row, columns are the dates
 
         # st.dataframe(points)
 
         st.info("Station mean groundwater level is removed for comparability.")
 
-        fig = plot_multiple_stations(gw_cs_df_all, cs_pred_df_all, points)
+        fig = plot_multiple_stations(gw_cs_df_all, cs_pred_df_all2, points)
         st.plotly_chart(fig, use_container_width=True)
 
         st.write("User Selected Points forecasted Groundwater Level (7 days):")
         st.dataframe(
-            pd.concat([points.reset_index(drop=True), cs_pred_df_all2.reset_index(drop=True)], axis=1)
+            pd.concat([points.reset_index(drop=True), cs_pred_df_all3.reset_index(drop=True)], axis=1)
             .drop(columns=["date", "station_id"], axis=1, errors="ignore")
         )
 
@@ -571,7 +565,7 @@ def create_obs_pred_fig(obs_df, pred_df, y_range=None, title="Observations vs Pr
     return fig
 
 
-def plot_multiple_stations(obs_df, pred_df, points,y_range=None, title="Observations vs Predictions", height=600):
+def plot_multiple_stations(obs_df, pred_df, points, start_date=None, end_date=None, y_range=None, title="Observations vs Predictions", height=600):
     """
     Plot multiple stations with observations and predictions in different colors.
 
@@ -586,6 +580,11 @@ def plot_multiple_stations(obs_df, pred_df, points,y_range=None, title="Observat
     title : str
         Chart title.
     """
+    obs_df = obs_df.copy()
+    pred_df = pred_df.copy()
+
+    obs_df["date"] = pd.to_datetime(obs_df["date"])
+    pred_df["date"] = pd.to_datetime(pred_df["date"])
     fig = go.Figure()
 
     stations = obs_df["station"].unique()
@@ -625,6 +624,12 @@ def plot_multiple_stations(obs_df, pred_df, points,y_range=None, title="Observat
             )
         )
 
+    # --- decide default x-axis range from data ---
+    if end_date is None:
+        end_date = max(obs_df["date"].max(), pred_df["date"].max())
+    if start_date is None:
+        start_date = end_date - pd.DateOffset(days=45)
+
     if y_range:
         fig.update_yaxes(range=y_range)
 
@@ -652,6 +657,7 @@ def plot_multiple_stations(obs_df, pred_df, points,y_range=None, title="Observat
             showgrid=True,           # ✅ x-axis grid lines
             gridcolor="LightGray",   # grid color
             gridwidth=1,             # grid line width
+            range=[start_date, end_date],  # 👈 default view = last month
         ),
         yaxis=dict(
             title="Relative GW level [m]",
