@@ -105,7 +105,7 @@ st.set_page_config(
 # st.title(TITLE)
 st.sidebar.title("Table of contents")
 pages = [
-    "Intro", "Data", "Vizualization", "Modelling", "Test", "Train & Predict",
+    "Intro", "Data", "Vizualization", "Modelling", "Train & Predict",
     "User Interface"
 ]
 page = st.sidebar.radio("Go to", pages)
@@ -306,5 +306,5 @@ if page == "Train & Predict":
 
 
 
-if page==pages[6]: # User Interface
+if page==pages[5]: # User Interface
     run_user_interface()
