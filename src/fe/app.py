@@ -1,7 +1,7 @@
 import streamlit as st
 import requests
 import pandas as pd
-
+import plotly.io as pio
 from constants import BACKEND_URL, DATA_TABLES, SQL_TABLE_LIMIT_DEFAULT, TITLE, BACKEND_PORT, get_engine
 from pathlib import Path
 from streamlit_folium import st_folium
@@ -27,6 +27,7 @@ DEV_ALERT = "Only working on Locally Dockerized Developer Environment, due to pe
 # --- 2. Custom Log Handler for Metrics ---
 class PrometheusLogHandler(logging.Handler):
     """A log handler that increments the APP_LOG_ERRORS_TOTAL metric on errors."""
+
     def __init__(self, error_counter):
         super().__init__()
         self.error_counter = error_counter
@@ -46,13 +47,13 @@ if INIT_KEY not in st.session_state:
     BUTTON_CLICKS_TOTAL = Counter(
         'streamlit_button_clicks_total',
         'Total number of times the primary button was clicked',
-        registry=REGISTRY # Use the specific registry
+        registry=REGISTRY  # Use the specific registry
     )
     # This metric counts every time an ERROR level log is generated
     APP_LOG_ERRORS_TOTAL = Counter(
         'streamlit_app_log_errors_total',
         'Total count of application log errors generated',
-        registry=REGISTRY # Use the specific registry
+        registry=REGISTRY  # Use the specific registry
     )
 
     # Configure logger to use our custom handler
@@ -109,8 +110,7 @@ page = st.sidebar.radio("Go to", pages)
 # --- Page 1 ---
 if page == pages[0]:
     st.subheader("Project Objective")
-    st.markdown(
-        """
+    st.markdown("""
 The goal of this project is to develop a system capable of analyzing weather and groundwater time series data in Berlin in order to detect potential basement flooding risks. Based on this analysis, users will receive early alerts, allowing them to take preventive actions (e.g., removing valuables or equipment from basements).
 
 **To achieve this, two main datasets have been used:**
@@ -125,11 +125,38 @@ The goal of this project is to develop a system capable of analyzing weather and
     st.subheader("Project Architecture")
 
     img_path = Path(__file__).parent / "assets" / "architecture.jpg"
-    st.image(str(img_path), caption="High-level system architecture", use_column_width=True)
+    st.image(str(img_path),
+             caption="High-level system architecture",
+             use_column_width=True)
 
-    st.markdown(f"Streamlit Metrics available for scraping by Prometheus at `http://localhost:{METRICS_PORT}/metrics`")
-    st.markdown(f"FastAPI Metrics available for scraping by Prometheus at `http://localhost:{BACKEND_PORT}/metrics`")
+    st.divider()
+    st.subheader("Airflow (Optional)")
 
+    st.markdown("""
+    
+    For these reasons, Airflow was not used:           
+                
+    - Our source data was very complicated (Precip & GW from different sources: CSV, ZIP, custom formats).  
+    - Complex logic was required to reformat and save in the database.  
+    - Data changes were not frequent, so scheduling updates was not necessary at this stage.  
+    - Scheduled updates would have complicated testing of model predictions.   
+    
+    Airflow can be incorporated later once models are stabilized and recurring data is available.  
+    """)
+
+    st.markdown(
+        f"Streamlit Metrics available for scraping by Prometheus at `http://localhost:{METRICS_PORT}/metrics`"
+    )
+    st.markdown(
+        f"FastAPI Metrics available for scraping by Prometheus at `http://localhost:{BACKEND_PORT}/metrics`"
+    )
+
+    st.markdown(
+        f"Streamlit Metrics available for scraping by Prometheus at `http://localhost:{METRICS_PORT}/metrics`"
+    )
+    st.markdown(
+        f"FastAPI Metrics available for scraping by Prometheus at `http://localhost:{BACKEND_PORT}/metrics`"
+    )
 
 # --- Page 2 ---
 if page == pages[1]:
@@ -196,19 +223,30 @@ if page == pages[1]:
             st.json(json_response)
 
             if json_response['fetched_wasserportal'] is not None:
-                fetched_wasserportal = pd.read_parquet(f"{json_response['fetched_wasserportal']['file']}")
-                st.markdown(f"\n**{json_response['fetched_wasserportal']['file']}**\n")
+                fetched_wasserportal = pd.read_parquet(
+                    f"{json_response['fetched_wasserportal']['file']}")
+                st.markdown(
+                    f"\n**{json_response['fetched_wasserportal']['file']}**\n")
                 st.dataframe(fetched_wasserportal.head())
 
         except requests.exceptions.RequestException as e:
             st.error(f"Failed to connect to the backend: {e}")
+
+    st.title("Data Visualization")
+    fig = pio.read_json('./assets/groundwater_stations_map.json')
+    st.plotly_chart(fig)
+
+    fig_2 = pio.read_json('./assets/precipitation_plot.json')
+    st.plotly_chart(fig_2)
 
 # --- New Page: Train & Predict ---
 if page == "Model Train & Predict":
     st.header("Train & Predict Groundwater Levels")
     st.warning(DEV_ALERT)
     subquery = "SELECT UNIQUE(station) FROM gw_table ORDER BY station"
-    df_stations = pd.read_sql(f"SELECT id, lat, lon, height, id AS station_id FROM stations_meta WHERE id IN ({subquery}) ORDER BY id", engine)
+    df_stations = pd.read_sql(
+        f"SELECT id, lat, lon, height, id AS station_id FROM stations_meta WHERE id IN ({subquery}) ORDER BY id",
+        engine)
     df_stations = df_stations.set_index('station_id')
 
     st.subheader("Train Model")
@@ -217,13 +255,11 @@ if page == "Model Train & Predict":
             "Choose a Station:",
             df_stations,
             max_selections=1,
-            format_func=lambda x: (
-                f"Station No. {x} "
-                f"({df_stations.loc[int(x), 'lat']}, "
-                f"{df_stations.loc[int(x), 'lon']}) "
-                f"[Ht: {df_stations.loc[int(x), 'height']}]"
-            )
-        )
+            format_func=lambda x:
+            (f"Station No. {x} "
+             f"({df_stations.loc[int(x), 'lat']}, "
+             f"{df_stations.loc[int(x), 'lon']}) "
+             f"[Ht: {df_stations.loc[int(x), 'height']}]"))
         start_date = st.text_input("Start Date (YYYY-MM-DD)",
                                    value="2022-01-01")
         end_date = st.text_input("End Date (YYYY-MM-DD)", value="2025-04-30")
@@ -246,7 +282,8 @@ if page == "Model Train & Predict":
                     "test_size": test_size
                 }
                 with st.spinner("Training model..."):
-                    response = requests.post(f"{BACKEND_URL}/train", json=payload)
+                    response = requests.post(f"{BACKEND_URL}/train",
+                                             json=payload)
                 st.write("Response:")
                 st.json(response.json())
             except Exception as e:
@@ -260,13 +297,11 @@ if page == "Model Train & Predict":
         station_id_pred = st.selectbox(
             "Choose a Station:",
             df_stations,
-            format_func=lambda x: (
-                f"Station No. {x} "
-                f"({df_stations.loc[int(x), 'lat']}, "
-                f"{df_stations.loc[int(x), 'lon']}) "
-                f"[Ht: {df_stations.loc[int(x), 'height']}]"
-            )
-        )
+            format_func=lambda x:
+            (f"Station No. {x} "
+             f"({df_stations.loc[int(x), 'lat']}, "
+             f"{df_stations.loc[int(x), 'lon']}) "
+             f"[Ht: {df_stations.loc[int(x), 'height']}]"))
         start_date_pred = st.text_input("Start Date (YYYY-MM-DD)",
                                         value="2025-01-01",
                                         key="pred_start")
