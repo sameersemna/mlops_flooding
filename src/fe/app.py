@@ -104,8 +104,8 @@ st.set_page_config(
 # ---- Streamlit specific code ----
 # st.title(TITLE)
 st.sidebar.title("Table of contents")
-ppages = [ 
-    "Intro", "Data", "Vizualization", "Modelling", "Train & Predict",
+pages = [ 
+    "Intro", "Data", "Modelling", "Train & Predict",
     "User Interface", "Monitoring"
 ]
 page = st.sidebar.radio("Go to", pages)
