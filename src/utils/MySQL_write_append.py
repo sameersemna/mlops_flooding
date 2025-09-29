@@ -22,7 +22,8 @@ def write_precip_data(precip_ds, engine, table_name="precip_data"):
     tmp_df["time"] = tmp_df["time"].dt.date
 
     # Select relevant columns
-    tmp_df = tmp_df[["time", "x", "y", "lat", "lon", "precipitation"]]
+    tmp_df = tmp_df[["time", "lat", "lon", "precipitation"]]
+    tmp_df.rename(columns={"time": "date"}, inplace=True)
 
     print(f"Transformed DataFrame shape: {tmp_df.shape}")
     try:
