@@ -8,6 +8,12 @@ from pathlib import Path
 # import sys
 # sys.path.append("..")
 # sys.path.append('../src')
+from streamlit_folium import st_folium
+import folium
+from folium.plugins import MarkerCluster, Draw
+from datetime import datetime, date
+import time
+from user_interface import run_user_interface
 import logging
 import threading
 import time
@@ -92,15 +98,17 @@ logger = st.session_state[INIT_KEY]['logger']
 engine, _ = get_engine()
 
 st.set_page_config(
-    page_title=TITLE,
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
 # ---- Streamlit specific code ----
-st.title(TITLE)
+# st.title(TITLE)
 st.sidebar.title("Table of contents")
-pages = ["Intro", "Data", "Vizualization", "Modelling", "Train & Predict"]
+pages = [
+    "Intro", "Data", "Modelling", "Train & Predict", "User Interface",
+    "Monitoring"
+]
 page = st.sidebar.radio("Go to", pages)
 
 # --- Page 1 ---
@@ -124,6 +132,28 @@ The goal of this project is to develop a system capable of analyzing weather and
     st.image(str(img_path),
              caption="High-level system architecture",
              use_column_width=True)
+
+    st.divider()
+    st.subheader("Airflow (Optional)")
+
+    st.markdown("""
+    
+    For these reasons, Airflow was not used:           
+                
+    - Our source data was very complicated (Precip & GW from different sources: CSV, ZIP, custom formats).  
+    - Complex logic was required to reformat and save in the database.  
+    - Data changes were not frequent, so scheduling updates was not necessary at this stage.  
+    - Scheduled updates would have complicated testing of model predictions.   
+    
+    Airflow can be incorporated later once models are stabilized and recurring data is available.  
+    """)
+
+    st.markdown(
+        f"Streamlit Metrics available for scraping by Prometheus at `http://localhost:{METRICS_PORT}/metrics`"
+    )
+    st.markdown(
+        f"FastAPI Metrics available for scraping by Prometheus at `http://localhost:{BACKEND_PORT}/metrics`"
+    )
 
     st.markdown(
         f"Streamlit Metrics available for scraping by Prometheus at `http://localhost:{METRICS_PORT}/metrics`"
@@ -303,3 +333,39 @@ if page == "Train & Predict":
             # st.json(response.json())
         except Exception as e:
             st.error(f"Prediction request failed: {e}")
+
+if page == pages[4]:  # User Interface
+    run_user_interface()
+
+# --- Page: Monitoring ---
+if page == "Monitoring":
+    st.header("Monitoring")
+
+    assets_dir = Path(__file__).parent / "assets"
+
+    # (filename, small title above image, explanatory note under image)
+    monitoring_imgs = [
+        ("mlflow_run_detail.jpeg", "MLflow run detail view",
+         "Screen showing a single run’s info: metrics and parameters, metadata (who/when/duration), run status, and link to the registered model."
+         ),
+        ("mlflow_runs_comparison.jpeg", "Experiment runs comparison",
+         "Panel displaying multiple runs side by side. Runs list on the left, comparative charts in the center, with filters and sorting to explore differences."
+         ),
+        ("mlflow_models_view.jpeg", "Models view for the experiment",
+         "Section listing registered models on the left and metric panels on the right to compare model behavior at a glance."
+         ),
+    ]
+
+    for fname, title, note in monitoring_imgs:
+        fpath = assets_dir / fname
+        if fpath.exists():
+            # Small title above the image
+            st.markdown(f"**{title}**")
+            # Show image (no caption to avoid duplication)
+            st.image(str(fpath), use_column_width=True)
+        else:
+            st.warning(
+                f"Image not found: {fpath.name}. Place it under {assets_dir}.")
+        # Explanatory note under the image
+        st.markdown(f"_{note}_")
+        st.divider()
