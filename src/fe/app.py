@@ -1,7 +1,7 @@
 import streamlit as st
 import requests
 import pandas as pd
-
+import plotly.io as pio
 from constants import BACKEND_URL, DATA_TABLES, SQL_TABLE_LIMIT_DEFAULT, TITLE, BACKEND_PORT, get_engine
 from pathlib import Path
 # import io
@@ -31,6 +31,7 @@ REGISTRY = CollectorRegistry()
 # --- 2. Custom Log Handler for Metrics ---
 class PrometheusLogHandler(logging.Handler):
     """A log handler that increments the APP_LOG_ERRORS_TOTAL metric on errors."""
+
     def __init__(self, error_counter):
         super().__init__()
         self.error_counter = error_counter
@@ -50,13 +51,13 @@ if INIT_KEY not in st.session_state:
     BUTTON_CLICKS_TOTAL = Counter(
         'streamlit_button_clicks_total',
         'Total number of times the primary button was clicked',
-        registry=REGISTRY # Use the specific registry
+        registry=REGISTRY  # Use the specific registry
     )
     # This metric counts every time an ERROR level log is generated
     APP_LOG_ERRORS_TOTAL = Counter(
         'streamlit_app_log_errors_total',
         'Total count of application log errors generated',
-        registry=REGISTRY # Use the specific registry
+        registry=REGISTRY  # Use the specific registry
     )
 
     # Configure logger to use our custom handler
@@ -104,9 +105,9 @@ st.set_page_config(
 # ---- Streamlit specific code ----
 # st.title(TITLE)
 st.sidebar.title("Table of contents")
-pages = [ 
-    "Intro", "Data", "Modelling", "Train & Predict",
-    "User Interface", "Monitoring"
+pages = [
+    "Intro", "Data", "Modelling", "Train & Predict", "User Interface",
+    "Monitoring"
 ]
 page = st.sidebar.radio("Go to", pages)
 
@@ -114,8 +115,7 @@ page = st.sidebar.radio("Go to", pages)
 if page == pages[0]:
 
     st.subheader("Project Objective")
-    st.markdown(
-        """
+    st.markdown("""
 The goal of this project is to develop a system capable of analyzing weather and groundwater time series data in Berlin in order to detect potential basement flooding risks. Based on this analysis, users will receive early alerts, allowing them to take preventive actions (e.g., removing valuables or equipment from basements).
 
 **To achieve this, two main datasets have been used:**
@@ -123,16 +123,15 @@ The goal of this project is to develop a system capable of analyzing weather and
 - **Daily precipitation levels on a 1 km grid** from the DWD Precipitation Data portal. This dataset provides daily rainfall measurements at a high spatial resolution (1 km²) across the Berlin area. These data help identify spatial and temporal rainfall patterns that may be linked to extreme weather events.
 
 - **Groundwater measurements at 892 stations** from the Berlin Groundwater Measurements portal. This dataset contains daily groundwater level recordings from 892 stations throughout Berlin. These values are essential for assessing how groundwater levels respond to rainfall events, which can help model potential soil saturation and flooding conditions.
-        """
-    )
-
+        """)
 
     st.divider()
     st.subheader("Project Architecture")
 
     img_path = Path(__file__).parent / "assets" / "architecture.jpg"
-    st.image(str(img_path), caption="High-level system architecture", use_column_width=True)
-
+    st.image(str(img_path),
+             caption="High-level system architecture",
+             use_column_width=True)
 
     st.divider()
     st.subheader("Airflow (Optional)")
@@ -149,32 +148,25 @@ The goal of this project is to develop a system capable of analyzing weather and
     Airflow can be incorporated later once models are stabilized and recurring data is available.  
     """)
 
-    st.markdown(f"Streamlit Metrics available for scraping by Prometheus at `http://localhost:{METRICS_PORT}/metrics`")
-    st.markdown(f"FastAPI Metrics available for scraping by Prometheus at `http://localhost:{BACKEND_PORT}/metrics`")
+    st.markdown(
+        f"Streamlit Metrics available for scraping by Prometheus at `http://localhost:{METRICS_PORT}/metrics`"
+    )
+    st.markdown(
+        f"FastAPI Metrics available for scraping by Prometheus at `http://localhost:{BACKEND_PORT}/metrics`"
+    )
 
+    st.markdown(
+        f"Streamlit Metrics available for scraping by Prometheus at `http://localhost:{METRICS_PORT}/metrics`"
+    )
+    st.markdown(
+        f"FastAPI Metrics available for scraping by Prometheus at `http://localhost:{BACKEND_PORT}/metrics`"
+    )
 
 # --- Page 2 ---
 if page == pages[1]:
     st.header("Data")
 
     from pathlib import Path
-    assets_dir = Path(__file__).parent / "assets"
-    img_options = {
-        "DWD grid (Berlin)": assets_dir / "dwd_grid_berlin.png",
-        "Groundwater stations": assets_dir / "groundwater_station_locations.png",
-    }
-
-    st.subheader("Maps")
-    choice = st.radio(
-        label="",
-        options=list(img_options.keys()),
-        horizontal=True,
-        label_visibility="collapsed",
-    )
-    st.image(str(img_options[choice]), caption=choice, use_column_width=True)
-
-
-
     st.title("Current Tables from Database")
 
     selected_table = st.selectbox(
@@ -221,18 +213,29 @@ if page == pages[1]:
             st.json(json_response)
 
             if json_response['fetched_wasserportal'] is not None:
-                fetched_wasserportal = pd.read_parquet(f"{json_response['fetched_wasserportal']['file']}")
-                st.markdown(f"\n**{json_response['fetched_wasserportal']['file']}**\n")
+                fetched_wasserportal = pd.read_parquet(
+                    f"{json_response['fetched_wasserportal']['file']}")
+                st.markdown(
+                    f"\n**{json_response['fetched_wasserportal']['file']}**\n")
                 st.dataframe(fetched_wasserportal.head())
 
         except requests.exceptions.RequestException as e:
             st.error(f"Failed to connect to the backend: {e}")
 
+    st.title("Data Visualization")
+    fig = pio.read_json('./assets/groundwater_stations_map.json')
+    st.plotly_chart(fig)
+
+    fig_2 = pio.read_json('./assets/precipitation_plot.json')
+    st.plotly_chart(fig_2)
+
 # --- New Page: Train & Predict ---
 if page == "Train & Predict":
     st.header("Train & Predict Groundwater Levels")
     subquery = "SELECT UNIQUE(station) FROM gw_table ORDER BY station"
-    df_stations = pd.read_sql(f"SELECT id, lat, lon, height, id AS station_id FROM stations_meta WHERE id IN ({subquery}) ORDER BY id", engine)
+    df_stations = pd.read_sql(
+        f"SELECT id, lat, lon, height, id AS station_id FROM stations_meta WHERE id IN ({subquery}) ORDER BY id",
+        engine)
     df_stations = df_stations.set_index('station_id')
 
     # st.subheader(df_stations.iloc[1]['lat'])
@@ -246,13 +249,11 @@ if page == "Train & Predict":
             "Choose a Station:",
             df_stations,
             max_selections=1,
-            format_func=lambda x: (
-                f"Station No. {x} "
-                f"({df_stations.loc[int(x), 'lat']}, "
-                f"{df_stations.loc[int(x), 'lon']}) "
-                f"[Ht: {df_stations.loc[int(x), 'height']}]"
-            )
-        )
+            format_func=lambda x:
+            (f"Station No. {x} "
+             f"({df_stations.loc[int(x), 'lat']}, "
+             f"{df_stations.loc[int(x), 'lon']}) "
+             f"[Ht: {df_stations.loc[int(x), 'height']}]"))
         start_date = st.text_input("Start Date (YYYY-MM-DD)",
                                    value="2022-01-01")
         end_date = st.text_input("End Date (YYYY-MM-DD)", value="2025-04-30")
@@ -275,7 +276,8 @@ if page == "Train & Predict":
                     "test_size": test_size
                 }
                 with st.spinner("Training model..."):
-                    response = requests.post(f"{BACKEND_URL}/train", json=payload)
+                    response = requests.post(f"{BACKEND_URL}/train",
+                                             json=payload)
                 st.write("Response:")
                 st.json(response.json())
             except Exception as e:
@@ -289,13 +291,11 @@ if page == "Train & Predict":
         station_id_pred = st.selectbox(
             "Choose a Station:",
             df_stations,
-            format_func=lambda x: (
-                f"Station No. {x} "
-                f"({df_stations.loc[int(x), 'lat']}, "
-                f"{df_stations.loc[int(x), 'lon']}) "
-                f"[Ht: {df_stations.loc[int(x), 'height']}]"
-            )
-        )
+            format_func=lambda x:
+            (f"Station No. {x} "
+             f"({df_stations.loc[int(x), 'lat']}, "
+             f"{df_stations.loc[int(x), 'lon']}) "
+             f"[Ht: {df_stations.loc[int(x), 'height']}]"))
         start_date_pred = st.text_input("Start Date (YYYY-MM-DD)",
                                         value="2025-01-01",
                                         key="pred_start")
@@ -319,11 +319,9 @@ if page == "Train & Predict":
         except Exception as e:
             st.error(f"Prediction request failed: {e}")
 
-        
-if page==pages[4]: # User Interface
+if page == pages[4]:  # User Interface
     run_user_interface()
 
-    
 # --- Page: Monitoring ---
 if page == "Monitoring":
     st.header("Monitoring")
@@ -332,21 +330,15 @@ if page == "Monitoring":
 
     # (filename, small title above image, explanatory note under image)
     monitoring_imgs = [
-        (
-            "mlflow_run_detail.jpeg",
-            "MLflow run detail view",
-            "Screen showing a single run’s info: metrics and parameters, metadata (who/when/duration), run status, and link to the registered model."
-        ),
-        (
-            "mlflow_runs_comparison.jpeg",
-            "Experiment runs comparison",
-            "Panel displaying multiple runs side by side. Runs list on the left, comparative charts in the center, with filters and sorting to explore differences."
-        ),
-        (
-            "mlflow_models_view.jpeg",
-            "Models view for the experiment",
-            "Section listing registered models on the left and metric panels on the right to compare model behavior at a glance."
-        ),
+        ("mlflow_run_detail.jpeg", "MLflow run detail view",
+         "Screen showing a single run’s info: metrics and parameters, metadata (who/when/duration), run status, and link to the registered model."
+         ),
+        ("mlflow_runs_comparison.jpeg", "Experiment runs comparison",
+         "Panel displaying multiple runs side by side. Runs list on the left, comparative charts in the center, with filters and sorting to explore differences."
+         ),
+        ("mlflow_models_view.jpeg", "Models view for the experiment",
+         "Section listing registered models on the left and metric panels on the right to compare model behavior at a glance."
+         ),
     ]
 
     for fname, title, note in monitoring_imgs:
@@ -357,8 +349,8 @@ if page == "Monitoring":
             # Show image (no caption to avoid duplication)
             st.image(str(fpath), use_column_width=True)
         else:
-            st.warning(f"Image not found: {fpath.name}. Place it under {assets_dir}.")
+            st.warning(
+                f"Image not found: {fpath.name}. Place it under {assets_dir}.")
         # Explanatory note under the image
         st.markdown(f"_{note}_")
-        st.divider()    
-
+        st.divider()
