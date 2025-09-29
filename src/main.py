@@ -11,23 +11,29 @@ import numpy as np  # Add this import at the top
 from fe.constants import DB_HOST, DB_NAME, DB_PASSWORD, DB_USER, DB_PORT, RESPONSE, DATE_START, DATE_END, SQL_TABLE_LIMIT_DEFAULT, \
 MODEL_NAME,MLFLOW_TRACKING_URI
 from data.make_dataset import fetch_wasserportal, update_precip, update_wasserportal, update_stations
-from models.train_model import train
-from models.predict_model import predict_station
 
 import mlflow
 from mlflow.tracking import MlflowClient
 import mlflow.sklearn
-import os
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import train_test_split
 from sklearn.metrics import accuracy_score
 import time
 import requests
 
+import logging
+from prometheus_fastapi_instrumentator import Instrumentator
+
 os.environ["GIT_PYTHON_REFRESH"] = "quiet"
 
 # FastAPI App initialization
 app = FastAPI()
+logger = logging.getLogger("fastapi_app")
+logger.setLevel(logging.INFO)
+
+# --- Initialize Prometheus Instrumentator ---
+# This automatically adds a /metrics endpoint and middleware to track requests.
+Instrumentator().instrument(app).expose(app)
 
 
 def get_db_connection():
@@ -46,6 +52,19 @@ def init_db():
         cursor = conn.cursor()
         cursor.execute("CREATE DATABASE IF NOT EXISTS mlops_database;")
         cursor.execute("CREATE DATABASE IF NOT EXISTS mlflow_db;")
+
+        # Use mlops_database and create pred_table if it doesn't exist
+        cursor.execute("USE mlops_database;")
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS pred_table (
+                date DATE NOT NULL,
+                station VARCHAR(50) NOT NULL,
+                day INT,
+                value FLOAT,
+                PRIMARY KEY (date, station, day)
+            );
+        """)
+
         conn.commit()
         cursor.close()
         conn.close()
@@ -240,6 +259,7 @@ def train_endpoint(req: TrainRequest):
     Trains a model for given stations and date range.
     """
     try:
+        from models.train_model import train
         result = train(req.station_ids, req.start_date, req.end_date,
                        req.test_size)
         if req.test_size == 0:
@@ -264,7 +284,8 @@ def predict_endpoint(station_id: int, start_date: str, end_date: str):
     """
     Predicts groundwater levels for a given station and date range.
     """
-    try:
+    try:        
+        from models.predict_model import predict_station
         from models.utils import load_model_from_registry
         model = load_model_from_registry(f"model_station_{station_id}")
         results = predict_station(station_id, model, start_date, end_date)
