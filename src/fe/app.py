@@ -320,7 +320,7 @@ if page == "Train & Predict":
             st.error(f"Prediction request failed: {e}")
 
         
-if page==pages[5]: # User Interface
+if page==pages[4]: # User Interface
     run_user_interface()
 
     
