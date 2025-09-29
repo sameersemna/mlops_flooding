@@ -219,7 +219,7 @@ def run_user_interface():
         slider_range = st.slider(
             "Select date range",
             min_value=date(2025, 1, 1),
-            max_value=date(2027, 1, 1),
+            max_value=date(2026, 1, 1),
             value=st.session_state.slider_range,
             key="date_slider_widget"
         )
@@ -346,7 +346,7 @@ def run_user_interface():
 
                 # for prediction only seven days increment
                 pred_date = start_date + timedelta(days=7)
-                start_date_bevor30 = start_date - timedelta(days=120)
+                start_date_bevor30 = start_date - timedelta(days=183)
 
 
 
@@ -372,6 +372,7 @@ def run_user_interface():
                 nearby_stations = []
                 obs_df_list = []
                 pred_df_list = []
+                pred_df_list2 = []
                 i=0
                 for lat, lon in points[["lat","lon"]].values:
                     dist = (all_stations["lat"] - lat)**2 + (all_stations["lon"] - lon)**2
@@ -380,10 +381,25 @@ def run_user_interface():
                     nearby_stations.append(closest_station)
                     # closest_station['ID'] = 100
                     points.loc[i, 'Closest Station ID'] = closest_station['ID']
+                    points.loc[i, 'height'] = closest_station['height']
                     i+=1
 
                     gw_cs_df = pd.read_sql(f"SELECT * FROM gw_table WHERE station = {int(closest_station['ID'])} AND date BETWEEN '{start_date_bevor30}' AND '{start_date_str}'", engine)
                     cs_pred_df = pd.read_sql(f"SELECT * FROM gw_table WHERE station = {int(closest_station['ID'])} AND date BETWEEN '{start_date_str}' AND '{pred_date_str}'", engine)
+                    cs_pred_df2 = pd.read_sql(f"SELECT * FROM pred_table WHERE station = {int(closest_station['ID'])} AND date = '{start_date_str}'", engine)
+                    cs_pred_df2["day"] = cs_pred_df2["date"] + pd.to_timedelta(cs_pred_df2["day"].astype(int), unit='d')
+                    cs_pred_df2.drop(columns=["date"], inplace=True)
+                    cs_pred_df2.rename(columns={"day": "date"}, inplace=True)
+                    cs_pred_df2 = cs_pred_df2.pivot(index='station', columns='date', values='value')
+
+                    # Create new names
+                    # new_names = {f"day_{i}": (start_date + timedelta(days=i)).strftime("%Y-%m-%d")
+                    # for i in range(1,8)}
+                    # # # Rename columns
+                    # cs_pred_df2 = cs_pred_df2.rename(columns=new_names)
+
+
+
 
                     # st.subheader("Groundwater Level History:")
                     # st.dataframe(gw_cs_df.set_index("date"))
@@ -394,24 +410,103 @@ def run_user_interface():
 
                     obs_df_list.append(gw_cs_df)
                     pred_df_list.append(cs_pred_df)
+                    pred_df_list2.append(cs_pred_df2)
 
-                st.dataframe(points)
+                # st.dataframe(points)
                 gw_cs_df_all = pd.concat(obs_df_list)
                 cs_pred_df_all = pd.concat(pred_df_list)
-
-                st.info("To be able to plot multiple stations in a single figure, the station mean groundwater level is removed respectively.")
-                # make plotly figures
-                # fig = create_obs_pred_fig(gw_cs_df, cs_pred_df)
-                fig = plot_multiple_stations(gw_cs_df_all, cs_pred_df_all)
-                st.plotly_chart(fig, use_container_width=True)
-
+                cs_pred_df_all2 = pd.concat(pred_df_list2)
+                # cache results in session_state so we don’t recompute on every choice change
+                st.session_state["points_df"] = points
+                st.session_state["gw_cs_df_all"] = pd.concat(obs_df_list)
+                st.session_state["cs_pred_df_all"] = pd.concat(pred_df_list)
+                st.session_state["cs_pred_df_all2"] = pd.concat(pred_df_list2)
 
     else:
         st.info("Select at least one point and a date range to fetch predictions.")
 
+    # --- Interactive part (always runs, but cheap) ---
+    if "points_df" in st.session_state:
+        points = st.session_state["points_df"]
+        gw_cs_df_all = st.session_state["gw_cs_df_all"]
+        cs_pred_df_all = st.session_state["cs_pred_df_all"]
+        cs_pred_df_all2 = st.session_state["cs_pred_df_all2"]
+
+        # st.dataframe(points)
+
+        st.info("Station mean groundwater level is removed for comparability.")
+
+        fig = plot_multiple_stations(gw_cs_df_all, cs_pred_df_all, points)
+        st.plotly_chart(fig, use_container_width=True)
+
+        st.write("User Selected Points forecasted Groundwater Level (7 days):")
+        st.dataframe(
+            pd.concat([points.reset_index(drop=True), cs_pred_df_all2.reset_index(drop=True)], axis=1)
+            .drop(columns=["date", "station_id"], axis=1, errors="ignore")
+        )
+
+        st.info("Select a point to view its absolute Groundwater history.")
+        # Now choice is just visualization, no recomputation
+        # Create descriptive labels
+        labels = [f"New Point {i+1} (Station {int(station_id)})" for i, station_id in enumerate(points["Closest Station ID"])]
+
+        # Mapping from label → station ID
+        label_to_station: dict[str, int] = dict(zip(labels, points["Closest Station ID"]))
+
+        # User chooses a label
+        choice_label = st.radio(
+            "User Selected Points: ",
+            labels,
+            horizontal=True,
+            label_visibility="collapsed",
+        )
+
+        # Map back to station ID
+        choice = label_to_station[choice_label]
+        # choice = st.radio("", list(points["Closest Station ID"]), horizontal=True, label_visibility="collapsed")
+        # st.plotly_chart(plot_abs_gw_history(gw_cs_df_all[gw_cs_df_all["station"] == choice], choice, station_height=points[points["Closest Station ID"] == choice]["height"].values[0]), use_container_width=True)
+        st.plotly_chart(plot_abs_gw_history(gw_cs_df_all[gw_cs_df_all["station"] == choice], choice ), use_container_width=True)
+
+    else:
+        st.info("To show Groundwater records, fetch predictions first.")
+
+
+
+
+
+
 
 
 import plotly.graph_objs as go
+import plotly.express as px
+
+def plot_abs_gw_history(df, choice,station_height=None):
+    # Get min/max for Y axis
+    y_min = df["value"].min()
+    y_max = df["value"].max()
+
+    # Expand min/max to include station height
+    if station_height is not None:
+        y_min = min(y_min, station_height)
+        y_max = max(y_max, station_height)
+
+    fig = px.line(df, y="value", x=df["date"],
+                title=f"Groundwater History — Station {int(choice)}, Mean GWL = {df['value'].mean():.2f} m",)
+
+    # Set Y-axis range
+    fig.update_yaxes(range=[y_min, y_max])
+    # Add station height as horizontal line (if provided)
+    if station_height is not None:
+        fig.add_hline(
+            y=station_height,
+            line_dash="solid",  # solid line
+            line_color="red",
+            line_width=2,  # thickness
+            annotation_text=f"Station Height = {station_height}",
+            annotation_position="bottom left"
+        )
+    return fig
+
 
 def create_obs_pred_fig(obs_df, pred_df, y_range=None, title="Observations vs Predictions"):
     """
@@ -476,7 +571,7 @@ def create_obs_pred_fig(obs_df, pred_df, y_range=None, title="Observations vs Pr
     return fig
 
 
-def plot_multiple_stations(obs_df, pred_df, y_range=None, title="Observations vs Predictions", height=600):
+def plot_multiple_stations(obs_df, pred_df, points,y_range=None, title="Observations vs Predictions", height=600):
     """
     Plot multiple stations with observations and predictions in different colors.
 
@@ -503,13 +598,15 @@ def plot_multiple_stations(obs_df, pred_df, y_range=None, title="Observations vs
         obs_station["value"] = obs_station["value"] - obs_mean
         pred_station["value"] = pred_station["value"] - obs_mean
 
+        user_pointname = points[points["Closest Station ID"] == int(station)]["name"].values[0]
+
         # Observations
         fig.add_trace(
             go.Scatter(
                 x=obs_station["date"],
                 y=obs_station["value"],
                 mode="lines",
-                name=f"{station} - Obs",
+                name= f"{user_pointname} (Station {station})",# f"{station}",
                 line=dict(color=None),  # Let Plotly auto-choose
                 legendgroup=f"{station}",  # 🔗 Link both traces in the legend
             )
@@ -522,7 +619,7 @@ def plot_multiple_stations(obs_df, pred_df, y_range=None, title="Observations vs
                 y=pred_station["value"],
                 mode="lines",
                 name=f"{station} - Pred",
-                line=dict(dash="dash", color=None),  # Auto color
+                line=dict(dash="dot", color=None),  # Auto color
                 legendgroup=f"{station}",  # 🔗 Link both traces in the legend
                 showlegend=False,
             )
@@ -544,7 +641,12 @@ def plot_multiple_stations(obs_df, pred_df, y_range=None, title="Observations vs
                     ]
                 )
             ),
-            rangeslider=dict(visible=True, thickness=0.15),
+            rangeslider=dict(
+            visible=True,
+            thickness=0.15,
+            bgcolor="rgba(200,200,200,0.4)",  # light gray transparent
+            bordercolor="rgba(0,0,0,0.1)",    # faint border
+            ),
             type="date",
             tickformat="%Y-%m-%d",  # ✅ date format yyyy-mm-dd
             showgrid=True,           # ✅ x-axis grid lines
@@ -552,6 +654,7 @@ def plot_multiple_stations(obs_df, pred_df, y_range=None, title="Observations vs
             gridwidth=1,             # grid line width
         ),
         yaxis=dict(
+            title="Relative GW level [m]",
             showgrid=True,           # ✅ y-axis grid lines
             gridcolor="LightGray",
             gridwidth=1,
