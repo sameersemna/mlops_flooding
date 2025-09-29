@@ -97,3 +97,10 @@ Grafana: http://localhost:3000/ (UN: admin, PW: admin)
 Prometheus: http://localhost:9090/
 
 AWS/SkySQL is used as a Cloud resource for MySQL compatible MariaDB (Credentials to be added in .env)
+
+## Docker CLI and run Cron Jobs manually
+```
+docker exec -it fastapi-mlfow /bin/bash
+
+/bin/bash /usr/local/bin/cronjob.sh
+```

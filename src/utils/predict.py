@@ -15,16 +15,22 @@ DB_PASSWORD = os.getenv("DB_PASSWORD", "mlops_password")
 DB_NAME = os.getenv("DB_NAME", "mlops_database")
 
 DATABASE_URL = f"mysql+mysqlconnector://{DB_USER}:{DB_PASSWORD}@{DB_HOST}/{DB_NAME}"
-engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+engine = create_engine(
+    DATABASE_URL, 
+    pool_pre_ping=True,
+    pool_recycle=3600,
+    pool_size=10,
+    max_overflow=5
+)
 
-try:
-    with engine.connect() as conn:
-        result = conn.execute(text("SELECT 1"))
-        print("✅ Connected to MySQL, test query result:", result.scalar())
-except Exception as e:
-    print("❌ Connection failed:", e)
+# try:
+#     with engine.connect() as conn:
+#         result = conn.execute(text("SELECT 1"))
+#         print("✅ Connected to MySQL, test query result:", result.scalar())
+# except Exception as e:
+#     print("❌ Connection failed:", e)
 
-print(engine)
+# print(engine)
 
 
 def predict(station_list, start_date, end_date):

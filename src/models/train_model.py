@@ -1,15 +1,20 @@
+import os
+import sys
 import pandas as pd
 import numpy as np
 import xgboost as xgb
 import datetime
 from sklearn.multioutput import MultiOutputRegressor
-from fe.constants import get_engine
+import mlflow
+import mlflow.sklearn  # or mlflow.xgboost, depending on how you want to log
+
+current_dir = os.path.dirname(os.path.abspath(__file__))
+sys.path.append(os.path.abspath(current_dir))
+sys.path.append(os.path.join(os.path.abspath(current_dir), '..'))
+
 from features.build_features import build_features
 from models.utils import load_training_data
 from models.predict_model import predict
-import sys
-import mlflow
-import mlflow.sklearn  # or mlflow.xgboost, depending on how you want to log
 import flow.common
 
 # --------------------------
@@ -20,8 +25,6 @@ N_GW_LAGS = 4
 N_PRCP_LAGS = 4
 SEASONALITY = True
 PREDICTION_HORIZON = 7  # Predict next 7 days
-
-engine, _ = get_engine()
 
 
 def train(station_ids, start_date, end_date, test_size=0):
@@ -60,9 +63,13 @@ def train(station_ids, start_date, end_date, test_size=0):
     name_prefix = "XGBoost_model"
     # Generate intuitive run name: modelname_YYYYMMDD_HHMMSS
     run_name = f"{name_prefix}_{datetime.datetime.now():%Y%m%d_%H%M%S}"
+    print(f"Using run_name={run_name} for {experiment_id}")
     # --- MLflow run starts here ---
-    with mlflow.start_run(run_name=run_name,
-                          experiment_id=experiment_id) as run:
+    with mlflow.start_run(
+            run_name=run_name,
+            experiment_id=experiment_id,
+            nested=True
+        ) as run:
         # log parameters
         mlflow.log_param("n_stations", len(station_ids))
         mlflow.log_param("test_size", test_size)
@@ -78,13 +85,16 @@ def train(station_ids, start_date, end_date, test_size=0):
 
         if test_size == 0:
             print("Training multi-output XGBoost model...")
-            model.fit(X.drop(['date', 'station'], axis=1), y)
+            X_train = X.drop(['date', 'station'], axis=1)
+            model.fit(X_train, y)
 
             # log model artifact
             mlflow.sklearn.log_model(
                 model,
                 name=f"model_station_{station_ids[0]}",
-                registered_model_name=f"model_station_{station_ids[0]}")
+                registered_model_name=f"model_station_{station_ids[0]}",
+                input_example=X_train.head(1)
+            )
             # Register model
             # result = mlflow.register_model(
             #     model_uri=f"runs:/{run.info.run_id}/model", name="my_model")
@@ -129,7 +139,9 @@ def train(station_ids, start_date, end_date, test_size=0):
             mlflow.sklearn.log_model(
                 model,
                 name=f"model_station_{station_ids[0]}",
-                registered_model_name=f"model_station_{station_ids[0]}")
+                registered_model_name=f"model_station_{station_ids[0]}",
+                input_example=X_train.head(1)
+            )
             # Register model
             # result = mlflow.register_model(
             #     model_uri=f"runs:/{run.info.run_id}/model", name="my_model")

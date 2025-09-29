@@ -1,13 +1,20 @@
+import os
+import sys
 import numpy as np
 import mlflow
 import pandas as pd
 from sklearn.metrics import mean_squared_error, mean_absolute_error, r2_score
-from features.build_features import build_features
-from models.utils import load_training_data, load_model_from_registry, load_model_from_local_path
-from fe.constants import get_engine
-import sys
 from sqlalchemy.dialects.mysql import insert
+from sqlalchemy.engine import Engine
 from sqlalchemy import Table, MetaData
+
+current_dir = os.path.dirname(os.path.abspath(__file__))
+sys.path.append(os.path.abspath(current_dir))
+sys.path.append(os.path.join(os.path.abspath(current_dir), '..'))
+
+from fe.constants import get_engine
+from features.build_features import build_features
+from models.utils import load_training_data, load_model_from_registry
 
 PREDICTION_HORIZON = 7  # Predict next 7 days
 
@@ -51,36 +58,54 @@ def predict_station(station_id,
     # pred_table.to_sql('pred_table', engine, if_exists='replace', index=False)
     return results
 
-
-def upsert_pred_table(df, table_name, engine):
+def upsert_pred_table(df: pd.DataFrame, table_name: str, engine: Engine):
     """
-    Inserts or updates prediction records in the specified database table.
-
-    For each row in the provided DataFrame, this function attempts to insert a new record into the table.
-    If a record with the same 'date' and 'station' already exists, it updates the 'value' field instead.
+    Inserts or updates prediction records in the specified database table using 
+    a single, efficient bulk operation.
 
     Args:
-        df (pandas.DataFrame): DataFrame containing the prediction data with columns 'date', 'station', and 'value'.
+        df (pandas.DataFrame): DataFrame containing the prediction data with columns 
+                               'date', 'station', 'day', and 'value'.
         table_name (str): Name of the target database table.
         engine (sqlalchemy.engine.Engine): SQLAlchemy Engine object for database connection.
 
     Returns:
         None
-
-    Note:
-        This function uses an upsert (insert or update) operation based on the combination of 'date' and 'station' as unique keys.
     """
-    metadata = MetaData()
-    table = Table(table_name, metadata, autoload_with=engine)
+    # Convert the entire DataFrame into a list of dictionaries (records).
+    # This format is optimized for SQLAlchemy's bulk insert/execute methods.
+    records = df[['date', 'station', 'day', 'value']].to_dict('records')
 
-    with engine.begin() as conn:
-        for _, row in df.iterrows():
-            stmt = insert(table).values(date=row['date'],
-                                        station=row['station'],
-                                        day=row['day'],
-                                        value=row['value'])
-            stmt = stmt.on_duplicate_key_update(value=stmt.inserted.value)
-            conn.execute(stmt)
+    try:
+        # 1. Reflect the target table metadata
+        metadata = MetaData()
+        table = Table(table_name, metadata, autoload_with=engine)
+
+        # 2. Define the base INSERT statement
+        insert_stmt = insert(table)
+
+        # 3. Define the ON DUPLICATE KEY UPDATE clause
+        # The 'value' field is updated if a row matching the unique keys ('date', 'station') is found.
+        upsert_stmt = insert_stmt.on_duplicate_key_update(
+            value=insert_stmt.inserted.value
+        )
+
+        # 4. Execute the statement in a single transaction
+        # The 'with engine.begin() as conn:' block:
+        # - Starts a transaction.
+        # - Ensures the connection is released back to the pool afterward.
+        # - Automatically commits on success or rolls back on failure.
+        with engine.begin() as conn:
+            # By passing the 'records' list as the second argument, 
+            # SQLAlchemy performs a single bulk execution (executemany).
+            conn.execute(upsert_stmt, records)
+        
+        # Success message
+        print(f"✅ Bulk upsert complete: {len(records)} records processed for table '{table_name}'.")
+
+    except Exception as e:
+        # Error message
+        print(f"❌ Bulk upsert failed for table '{table_name}': {e}")
 
 
 def predict(model, X, y=None):
