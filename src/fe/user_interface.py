@@ -105,6 +105,12 @@ def run_user_interface():
         user_layer.add_to(m)
 
         folium.LayerControl().add_to(m)
+
+        draw = Draw(
+        draw_options={"polyline": False, "polygon": False, "circle": False, "rectangle": False, "circlemarker": False, "marker": True},
+        edit_options={"edit": True}
+        )
+        m.add_child(draw)
         return m
 
     # ---------- FILTER STATIONS ----------
@@ -131,11 +137,6 @@ def run_user_interface():
         st.subheader("🌍 Map of Stations")
         st.markdown("Blue markers = official stations, Purple = your custom points.")
         m = create_map(stations, st.session_state.new_points)
-        draw = Draw(
-        draw_options={"polyline": False, "polygon": False, "circle": False, "rectangle": False, "circlemarker": False, "marker": True},
-        edit_options={"edit": True}
-        )
-        m.add_child(draw)
         map_data = st_folium(m, width=900, height=600, key=f"map_{st.session_state.rerun_flag}")
 
     with col_table:
@@ -143,7 +144,7 @@ def run_user_interface():
         st.markdown("Points you clicked on or added manually will appear below.")
         df = pd.DataFrame(st.session_state.new_points)
 
-            # Show success message here instead of directly after adding
+        # Show success message here instead of directly after adding
         # if st.session_state.last_added_point:
         #     lat = st.session_state.last_added_point["lat"]
         #     lon = st.session_state.last_added_point["lon"]
@@ -155,9 +156,27 @@ def run_user_interface():
         if not df.empty:
             st.dataframe(df, use_container_width=True, height=450)
             csv = df.to_csv(index=False).encode("utf-8")
-            st.download_button("📥 Download added points as CSV", data=csv, file_name="new_points.csv", mime="text/csv")
+
+            # Create two columns for the buttons
+            btn_col1, btn_col2 = st.columns([1, 1])
+
+            with btn_col1:
+                st.download_button(
+                    "📥 Download as CSV",
+                    data=csv,
+                    file_name="new_points.csv",
+                    mime="text/csv",
+                )
+
+            with btn_col2:
+                if st.button("🧹 Clear added points"):
+                    st.session_state.new_points = []
+                    st.session_state.rerun_flag += 1
+                    st.success("Cleared all added points.")
+                    st.session_state.last_added_message = None
         else:
             st.info("No points added yet. Try clicking on the map or using the form below!")
+
 
     # Controls
     st.divider()
@@ -333,7 +352,7 @@ def run_user_interface():
 
                 st.write(f"Start Date: {start_date}")
                 st.write(f"End Date: {end_date}")
-                st.dataframe(points)
+                # st.dataframe(points)
 
                 st.write(f"Display stations that are closest to User selected points and their groundwater level history")
 
@@ -347,28 +366,49 @@ def run_user_interface():
                 user_lons=points['lon']
 
                 all_stations = st.session_state.stations_df
-                st.dataframe(all_stations)
-
 
                 all_stations["ID"] = all_stations["ID"].str.split().str[-1].astype(int)
-                st.dataframe(all_stations)
 
+                nearby_stations = []
+                obs_df_list = []
+                pred_df_list = []
+                i=0
                 for lat, lon in points[["lat","lon"]].values:
                     dist = (all_stations["lat"] - lat)**2 + (all_stations["lon"] - lon)**2
                     min_idx = dist.idxmin()
                     closest_station = all_stations.loc[min_idx]
-                    st.dataframe(closest_station)
-                    closest_station['ID'] = 100
+                    nearby_stations.append(closest_station)
+                    # closest_station['ID'] = 100
+                    points.loc[i, 'Closest Station ID'] = closest_station['ID']
+                    i+=1
 
                     gw_cs_df = pd.read_sql(f"SELECT * FROM gw_table WHERE station = {int(closest_station['ID'])} AND date BETWEEN '{start_date_bevor30}' AND '{start_date_str}'", engine)
                     cs_pred_df = pd.read_sql(f"SELECT * FROM gw_table WHERE station = {int(closest_station['ID'])} AND date BETWEEN '{start_date_str}' AND '{pred_date_str}'", engine)
 
-                    st.subheader("Predictions")
-                    st.dataframe(gw_cs_df.set_index("date"))
+                    # st.subheader("Groundwater Level History:")
+                    # st.dataframe(gw_cs_df.set_index("date"))
 
-                    if not cs_pred_df.empty:
-                        st.subheader("Groundwater Level History")
-                        st.dataframe(cs_pred_df.set_index("date"))
+                    # if not cs_pred_df.empty:
+                    #     st.subheader("Predicted Groundwater Level (7 days):")
+                    #     st.dataframe(cs_pred_df.set_index("date"))
+
+                    obs_df_list.append(gw_cs_df)
+                    pred_df_list.append(cs_pred_df)
+
+                st.dataframe(points)
+                gw_cs_df_all = pd.concat(obs_df_list)
+                cs_pred_df_all = pd.concat(pred_df_list)
+
+                st.info("To be able to plot multiple stations in a single figure, the station mean groundwater level is removed respectively.")
+                # make plotly figures
+                # fig = create_obs_pred_fig(gw_cs_df, cs_pred_df)
+                fig = plot_multiple_stations(gw_cs_df_all, cs_pred_df_all)
+                st.plotly_chart(fig, use_container_width=True)
+
+
+
+
+
 
 
 
@@ -424,3 +464,154 @@ def run_user_interface():
     else:
         st.info("Select at least one point and a date range to fetch predictions.")
 
+
+
+import plotly.graph_objs as go
+
+def create_obs_pred_fig(obs_df, pred_df, y_range=None, title="Observations vs Predictions"):
+    """
+    Plot observations and predictions in different colors in Streamlit.
+
+    Parameters
+    ----------
+    obs_df : pd.DataFrame
+        Must have 'timestamp' and 'value' columns for observations.
+    pred_df : pd.DataFrame
+        Must have 'timestamp' and 'value' columns for predictions.
+    y_range : tuple (min, max), optional
+        Y-axis range to fix. If None, auto-scale.
+    title : str
+        Chart title.
+    """
+    fig = go.Figure()
+
+    # Observations trace (past)
+    fig.add_trace(
+        go.Scatter(
+            x=obs_df["date"],
+            y=obs_df["value"],
+            mode="lines",
+            name="Observations",
+            line=dict(color="blue"),
+        )
+    )
+
+    # Predictions trace (future)
+    fig.add_trace(
+        go.Scatter(
+            x=pred_df["date"],
+            y=pred_df["value"],
+            mode="lines",
+            name="Predictions",
+            line=dict(color="red", dash="dash"),  # dashed for distinction
+        )
+    )
+
+    if y_range:
+        fig.update_yaxes(range=y_range)
+
+    fig.update_layout(
+        xaxis=dict(
+            rangeselector=dict(
+                buttons=list(
+                    [
+                        dict(count=1, label="1m", step="month", stepmode="backward"),
+                        dict(count=3, label="3m", step="month", stepmode="backward"),
+                        dict(count=6, label="6m", step="month", stepmode="backward"),
+                        dict(step="all", label="All"),
+                    ]
+                )
+            ),
+            rangeslider=dict(visible=True, thickness=0.15),
+            type="date",
+        ),
+        title=title,
+    )
+
+    return fig
+
+
+def plot_multiple_stations(obs_df, pred_df, y_range=None, title="Observations vs Predictions", height=600):
+    """
+    Plot multiple stations with observations and predictions in different colors.
+
+    Parameters
+    ----------
+    obs_df : pd.DataFrame
+        Must have 'station_id', 'timestamp', 'value'.
+    pred_df : pd.DataFrame
+        Must have 'station_id', 'timestamp', 'value'.
+    y_range : tuple (min, max), optional
+        Y-axis range to fix. If None, auto-scale.
+    title : str
+        Chart title.
+    """
+    fig = go.Figure()
+
+    stations = obs_df["station"].unique()
+
+    for station in stations:
+        obs_station = obs_df[obs_df["station"] == station]
+        pred_station = pred_df[pred_df["station"] == station]
+
+        obs_mean = obs_station["value"].mean()
+        obs_station["value"] = obs_station["value"] - obs_mean
+        pred_station["value"] = pred_station["value"] - obs_mean
+
+        # Observations
+        fig.add_trace(
+            go.Scatter(
+                x=obs_station["date"],
+                y=obs_station["value"],
+                mode="lines",
+                name=f"{station} - Obs",
+                line=dict(color=None),  # Let Plotly auto-choose
+                legendgroup=f"{station}",  # 🔗 Link both traces in the legend
+            )
+        )
+
+        # Predictions
+        fig.add_trace(
+            go.Scatter(
+                x=pred_station["date"],
+                y=pred_station["value"],
+                mode="lines",
+                name=f"{station} - Pred",
+                line=dict(dash="dash", color=None),  # Auto color
+                legendgroup=f"{station}",  # 🔗 Link both traces in the legend
+                showlegend=False,
+            )
+        )
+
+    if y_range:
+        fig.update_yaxes(range=y_range)
+
+    fig.update_layout(
+        height=height,
+        xaxis=dict(
+            rangeselector=dict(
+                buttons=list(
+                    [
+                        dict(count=1, label="1m", step="month", stepmode="backward"),
+                        dict(count=3, label="3m", step="month", stepmode="backward"),
+                        dict(count=6, label="6m", step="month", stepmode="backward"),
+                        dict(step="all", label="All"),
+                    ]
+                )
+            ),
+            rangeslider=dict(visible=True, thickness=0.15),
+            type="date",
+            tickformat="%Y-%m-%d",  # ✅ date format yyyy-mm-dd
+            showgrid=True,           # ✅ x-axis grid lines
+            gridcolor="LightGray",   # grid color
+            gridwidth=1,             # grid line width
+        ),
+        yaxis=dict(
+            showgrid=True,           # ✅ y-axis grid lines
+            gridcolor="LightGray",
+            gridwidth=1,
+
+        ),
+        title=title,
+    )
+    return fig
