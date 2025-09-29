@@ -75,33 +75,3 @@ def get_engine():
         messages.append(message)
 
     return engine, messages
-
-def execute_query_safely(query, params=None):
-    """
-    Executes a query using the 'with' statement for guaranteed connection closure.
-    This prevents idle, unclosed connections from accumulating.
-    """
-    print(f"Executing query: {query.strip()[:50]}...")
-    
-    # The 'with' statement handles the connection opening and closing automatically.
-    # If an error occurs, the connection is still guaranteed to close.
-    try:
-        with mysql.connector.connect(**DB_CONFIG) as conn:
-            # We also use 'with' for the cursor for automatic release of cursor resources.
-            with conn.cursor() as cursor:
-                cursor.execute(query, params or ())
-                
-                # If it's a SELECT query, fetch results
-                if query.strip().upper().startswith('SELECT'):
-                    results = cursor.fetchall()
-                    return results
-                
-                # For INSERT/UPDATE/DELETE, commit the changes
-                conn.commit()
-                print("Query executed and committed successfully.")
-                return None
-                
-    except mysql.connector.Error as err:
-        print(f"Database Error: {err}")
-        # Connection is still closed even on error due to the 'with' block
-        return None
