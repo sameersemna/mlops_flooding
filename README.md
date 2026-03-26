@@ -91,10 +91,10 @@ Your Streamlit frontend will be accessible at `http://localhost:8501`,
 and the FastAPI backend will be at `http://localhost:8000`. 
 The Streamlit app is configured to use the internal Docker service name `backend` to communicate with the FastAPI API, ensuring smooth communication within the Docker network.
 
-FastAPI docs: http://localhost:8000/redoc  
-ML Flow: http://localhost:5000/  
-Grafana: http://localhost:3000/ (UN: admin, PW: admin)  
-Prometheus: http://localhost:9090/  
+FastAPI docs: http://localhost:8000/redoc   http://localhost:9063/redoc  
+ML Flow: http://localhost:5000/ http://localhost:9064/
+Grafana: http://localhost:3000/ (UN: admin, PW: admin)  http://localhost:9065/
+Prometheus: http://localhost:9090/  http://localhost:9067/
 
 AWS/SkySQL is used as a Cloud resource for MySQL compatible MariaDB (Credentials to be added in .env)
 

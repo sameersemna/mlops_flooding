@@ -3,6 +3,9 @@ import requests
 from pathlib import Path
 from datetime import datetime
 from io import StringIO
+import sys
+import os
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from fe.constants import API_URLS
 import utm
 

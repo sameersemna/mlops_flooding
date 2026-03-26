@@ -1,3 +1,12 @@
+# Get RADOLAN data filenames for the specified date range
+import os
+import xarray as xr
+import numpy as np
+import sys
+import os
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from utils.radolan_handler import RadolanFileHandler
+
 def get_radolan_crop_params(min_lat, max_lat, min_lon, max_lon):
     """
     Calculate cropping parameters for RADOLAN data based on lat/lon bounds.
@@ -142,12 +151,6 @@ def create_radolan_timeseries(config):
     region_name = config['region_name']
     output_directory = config.get('output_directory', '../data/dwd/processed')
     data_directory = config.get('data_directory', '../data/dwd/extracted')
-
-    # Get RADOLAN data filenames for the specified date range
-    import os
-    import xarray as xr
-    import numpy as np
-    from radolan_handler import RadolanFileHandler
 
     # Initialize file handler to get available files
     file_handler = RadolanFileHandler(data_directory=data_directory)

@@ -5,9 +5,9 @@ services:
       dockerfile: monitor.Dockerfile
     container_name: monitor
     ports:
-      - "3000:3000" # Grafana
-      - "3100:3100" # Loki
-      - "9090:9090" # Prometheus
+      - "9065:3000" # Grafana
+      - "9066:3100" # Loki
+      - "9067:9090" # Prometheus
     env_file: ".env"
     volumes:
       - ./monitor/logs:/monitor
@@ -22,8 +22,8 @@ services:
       dockerfile: fastapi.Dockerfile
     container_name: fastapi-mlfow
     ports:
-      - "5000:5000" # MLFlow
-      - "8000:8000" # FastAPI
+      - "9064:5000" # MLFlow
+      - "9063:8000" # FastAPI
     env_file: ".env"
     depends_on:
       - monitor
@@ -40,8 +40,8 @@ services:
       dockerfile: streamlit.Dockerfile
     container_name: streamlit-frontend
     ports:
-      - "8501:8501"
-      - "8502:8502"
+      - "9061:8501"
+      - "9062:8502"
     env_file: ".env"
     depends_on:
       - backend
