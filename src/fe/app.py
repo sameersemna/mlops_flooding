@@ -2,6 +2,7 @@ import streamlit as st
 import requests
 import pandas as pd
 import plotly.io as pio
+import re
 from constants import BACKEND_URL, DATA_TABLES, SQL_TABLE_LIMIT_DEFAULT, TITLE, BACKEND_PORT, get_engine
 from pathlib import Path
 from streamlit_folium import st_folium
@@ -92,6 +93,60 @@ BUTTON_CLICKS_TOTAL = st.session_state[INIT_KEY]['button_counter']
 logger = st.session_state[INIT_KEY]['logger']
 
 engine, _ = get_engine()
+
+
+def get_gw_table_columns(db_engine):
+    """Return gw_table column names or an empty list if table is unavailable."""
+    try:
+        cols_df = pd.read_sql("SHOW COLUMNS FROM gw_table", db_engine)
+        return cols_df["Field"].astype(str).tolist()
+    except Exception:
+        return []
+
+
+def get_gw_station_ids(db_engine, gw_columns):
+    """Get available station ids from long (station column) or wide (value_<id> columns) schema."""
+    if "station" in gw_columns:
+        try:
+            station_df = pd.read_sql(
+                "SELECT DISTINCT station AS station_id FROM gw_table ORDER BY station",
+                db_engine,
+            )
+            return station_df["station_id"].astype(int).tolist()
+        except Exception:
+            return []
+
+    station_ids = []
+    for col in gw_columns:
+        match = re.match(r"^value_(\d+)$", str(col))
+        if match:
+            station_ids.append(int(match.group(1)))
+    return sorted(station_ids)
+
+
+def get_station_gw_history(db_engine, station_id, start_date, end_date, gw_columns):
+    """Return standardized groundwater history columns: date, station, value."""
+    if "station" in gw_columns and "value" in gw_columns:
+        return pd.read_sql(
+            f"SELECT date, station, value FROM gw_table "
+            f"WHERE station = {int(station_id)} "
+            f"AND date BETWEEN '{start_date}' AND '{end_date}'",
+            db_engine,
+        )
+
+    value_col = f"value_{int(station_id)}"
+    if value_col not in gw_columns:
+        return pd.DataFrame(columns=["date", "station", "value"])
+
+    return pd.read_sql(
+        f"SELECT date, {int(station_id)} AS station, `{value_col}` AS value "
+        f"FROM gw_table "
+        f"WHERE date BETWEEN '{start_date}' AND '{end_date}'",
+        db_engine,
+    )
+
+
+gw_columns = get_gw_table_columns(engine)
 
 st.set_page_config(
     page_title=TITLE,
@@ -198,7 +253,7 @@ if page == pages[1]:
 
             if response.status_code == 200:
                 table_data = response.json()
-                if table_data:
+                if table_data and isinstance(table_data, list):
                     df = pd.DataFrame(table_data)
                     st.dataframe(df)
                 else:
@@ -239,10 +294,18 @@ if page == pages[1]:
 if page == "Model Train & Predict":
     st.header("Train & Predict Groundwater Levels")
     st.warning(DEV_ALERT)
-    subquery = "SELECT UNIQUE(station) FROM gw_table ORDER BY station"
+    gw_columns = get_gw_table_columns(engine)
+    available_station_ids = get_gw_station_ids(engine, gw_columns)
+    if not available_station_ids:
+        st.error("No stations found in gw_table. Load groundwater data first.")
+        st.stop()
+
+    station_ids_csv = ",".join(str(i) for i in available_station_ids)
     df_stations = pd.read_sql(
-        f"SELECT id, lat, lon, height, id AS station_id FROM stations_meta WHERE id IN ({subquery}) ORDER BY id",
-        engine)
+        f"SELECT id, lat, lon, height, id AS station_id FROM stations_meta "
+        f"WHERE id IN ({station_ids_csv}) ORDER BY id",
+        engine,
+    )
     df_stations = df_stations.set_index('station_id')
 
     st.subheader("Train Model")
@@ -658,8 +721,20 @@ if page==pages[3]: # User Interface
                     points.loc[i, 'height'] = closest_station['height']
                     i+=1
 
-                    gw_cs_df = pd.read_sql(f"SELECT * FROM gw_table WHERE station = {int(closest_station['ID'])} AND date BETWEEN '{start_date_bevor30}' AND '{start_date_str}'", engine)
-                    cs_pred_df = pd.read_sql(f"SELECT * FROM gw_table WHERE station = {int(closest_station['ID'])} AND date BETWEEN '{start_date_str}' AND '{pred_date_str}'", engine)
+                    gw_cs_df = get_station_gw_history(
+                        engine,
+                        int(closest_station['ID']),
+                        start_date_bevor30,
+                        start_date_str,
+                        gw_columns,
+                    )
+                    cs_pred_df = get_station_gw_history(
+                        engine,
+                        int(closest_station['ID']),
+                        start_date_str,
+                        pred_date_str,
+                        gw_columns,
+                    )
                     cs_pred_df2 = pd.read_sql(f"SELECT * FROM pred_table WHERE station = {int(closest_station['ID'])} AND date = '{start_date_str}'", engine)
                     cs_pred_df2["day"] = cs_pred_df2["date"] + pd.to_timedelta(cs_pred_df2["day"].astype(int), unit='d')
                     cs_pred_df2.drop(columns=["date"], inplace=True)

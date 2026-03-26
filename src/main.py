@@ -133,7 +133,8 @@ def show_table(table='posts', limit=SQL_TABLE_LIMIT_DEFAULT):
         timestamp = now.strftime("%Y-%m-%d %H:%M:%S")
         return rows
     except Exception as e:
-        return {"error": f"An error occurred: {e}"}
+        from fastapi import HTTPException
+        raise HTTPException(status_code=500, detail=f"An error occurred: {e}")
 
 
 @app.post("/upload-csv")

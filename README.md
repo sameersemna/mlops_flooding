@@ -85,7 +85,10 @@ pip install -r ./requirements_dev.txt
 pip install -r ./requirements.txt
 
 # DOCKER (Python 3.11)
-docker-compose up --build
+docker-compose up --build # First time
+docker-compose up # Next time
+
+docker-compose down --remove-orphans # For reset
 
 Your Streamlit frontend will be accessible at `http://localhost:8501`, 
 and the FastAPI backend will be at `http://localhost:8000`. 

@@ -78,15 +78,28 @@ def load_training_data(station_ids, start_date, end_date):
     all_gw_data = []
     all_precip_data = []
     engine, _ = get_engine()
+    gw_columns = pd.read_sql("SHOW COLUMNS FROM gw_table", engine)["Field"].astype(str).tolist()
+    has_long_schema = "station" in gw_columns and "value" in gw_columns
 
     for station_id in station_ids:
         # Load Groundwater levels for this station
-        gw_df = pd.read_sql(
-            f"SELECT date, value FROM gw_table WHERE station = '{station_id}' AND date BETWEEN '{start_date}' AND '{end_date}'",
-            engine,
-            parse_dates=['date'])
+        if has_long_schema:
+            gw_df = pd.read_sql(
+                f"SELECT date, value FROM gw_table WHERE station = '{station_id}' AND date BETWEEN '{start_date}' AND '{end_date}'",
+                engine,
+                parse_dates=['date'])
+        else:
+            value_col = f"value_{int(station_id)}"
+            if value_col not in gw_columns:
+                raise ValueError(
+                    f"Station {station_id} not found in gw_table. Missing column '{value_col}'.")
+            gw_df = pd.read_sql(
+                f"SELECT date, `{value_col}` AS value FROM gw_table WHERE date BETWEEN '{start_date}' AND '{end_date}'",
+                engine,
+                parse_dates=['date'])
         gw_df.set_index('date', inplace=True)
         gw_df['value'] = gw_df['value'].astype(float)
+        gw_df = gw_df.dropna(subset=['value'])
         gw_df['station'] = int(station_id)
 
         # Load precipitation for this station
