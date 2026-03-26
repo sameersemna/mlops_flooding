@@ -1,0 +1,25 @@
+# Custom Rules for MLOps & Multi-Lang Projects
+
+## Tech Stack & Environment
+- **Languages**: Python (Data/ML), Go (Backend/Tooling), TypeScript (Frontend/APIs).
+- **Environment**: Linux/Ubuntu 24.04, high-spec workstation (128GB RAM).
+- **LLM Context**: Prefer using `deepseek-r1:70b` for complex logic/planning and `qwen2.5-coder:32b` for rapid implementation.
+
+## Language Standards
+- **Python**: Use `uv` or `poetry` for dependency management. Follow PEP 8. Use type hints always. Focus on memory efficiency for flooding data processing.
+- **Go**: Use standard `gofmt`. Keep dependencies minimal. Use structured logging.
+- **TypeScript**: Use `tsx` or `bun` for execution. Strict typing; no `any`.
+
+## Project Workflow (MLOps focus)
+- **Data Safety**: Never overwrite raw data files in `jul25_bmlops_flooding` without a backup or versioning.
+- **Computation**: Since we have 20+ cores (Cortex-X925/A725), favor parallel processing (multiprocessing in Python, Goroutines in Go) for heavy data tasks.
+- **Documentation**: All new functions must include docstrings (Google style for Python, standard Go doc for Go).
+
+## Tooling & Constraints
+- **Shell**: Use `bash` commands compatible with Ubuntu 24.04.
+- **Search**: Use `grep` or `ripgrep` for local codebase searches before asking for file context.
+- **Ollama**: To switch models for specific tasks, explicitly ask the user to `ollama run [model]`.
+
+## LLM Context
+- **Planning**: Use `deepseek-r1:70b` to architect solutions or debug complex logic.
+- **Execution (Act Mode)**: ALWAYS use `qwen2.5-coder:32b` for actual file edits and tool usage, as it natively supports function calling.

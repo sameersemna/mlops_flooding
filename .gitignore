@@ -127,3 +127,4 @@ src/flow/0*
 src/flow/*.csv
 
 __init__
+.venv
