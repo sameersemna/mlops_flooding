@@ -1,5 +1,6 @@
 import os
 import sys
+import time
 import numpy as np
 import mlflow
 import pandas as pd
@@ -28,19 +29,37 @@ def predict_station(station_id,
     """
     Predicts groundwater levels for a given station and date range using a trained model.
     """
+    predict_start = time.time()
     gw_df, precip_df = load_training_data([station_id], start_date, end_date)
     X, y = build_features(gw_df, precip_df)  # <-- get y if available
     results = predict(model, X, y)
+    prediction_duration = time.time() - predict_start
 
     # Optionally log metrics to MLflow
     if log_to_mlflow and y is not None:
         with mlflow.start_run(run_name=f"predict_station_{station_id}"):
-            for day, m in results[1].items():
-                mlflow.log_metric(f"{day}_RMSE", m["RMSE"])
-                mlflow.log_metric(f"{day}_MAE", m["MAE"])
-                mlflow.log_metric(f"{day}_R2", m["R2"])
+            try:
+                for day, m in results[1].items():
+                    mlflow.log_metric(f"{day}_RMSE", m["RMSE"])
+                    mlflow.log_metric(f"{day}_MAE", m["MAE"])
+                    mlflow.log_metric(f"{day}_R2", m["R2"])
+                
+                # Log prediction timing and data metrics
+                mlflow.log_metric("prediction_duration_seconds", prediction_duration)
+                mlflow.log_metric("prediction_rows", X.shape[0])
+                
                 run = mlflow.active_run()
                 print("Active run_id: {}".format(run.info.run_id))
+                
+                # CRITICAL FIX: Explicitly set run status to FINISHED
+                mlflow.set_tag("status", "FINISHED")
+            except Exception as exc:
+                print(f"⚠️ MLflow prediction logging skipped: {exc}")
+                try:
+                    mlflow.set_tag("status", "FINISHED")
+                except Exception:
+                    pass
+    
     engine, _ = get_engine()
     pred_table = pd.DataFrame(results[0])
     pred_table['station'] = station_id

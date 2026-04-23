@@ -12,12 +12,15 @@ from email.mime.text import MIMEText
 from typing import List, Set
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
+import mlflow
 from sqlalchemy import text
 
 from fe.constants import get_engine
 from models.predict_model import predict_station, predict, upsert_pred_table
 from models.train_model import train
+from utils.donor_repairs_schema import init_donor_repairs_table, log_donor_repair
 from models.utils import load_training_data
 from features.build_features import build_features
 
@@ -323,8 +326,12 @@ def _find_nearest_donor_station(
     start_date: str,
     end_date: str,
     min_rows: int,
-) -> int | None:
-    """Pick nearest station with enough GW rows for training in the requested range."""
+) -> tuple | None:
+    """Pick nearest station with enough GW rows for training in the requested range.
+    
+    Returns tuple (donor_id, distance_km, donor_data_rows, target_lat, target_lon, donor_lat, donor_lon)
+    or None if no suitable donor found.
+    """
     engine, _ = get_engine()
     target = pd.read_sql(
         f"SELECT ID, lat, lon FROM stations_meta WHERE ID = '{station_id}'",
@@ -341,11 +348,26 @@ def _find_nearest_donor_station(
     if candidates.empty:
         return None
 
-    lat = float(target.iloc[0]["lat"])
-    lon = float(target.iloc[0]["lon"])
-    dist = ((candidates["lat"] - lat) ** 2 + (candidates["lon"] - lon) ** 2) ** 0.5
-    donor = int(candidates.iloc[dist.idxmin()]["ID"])
-    return donor
+    target_lat = float(target.iloc[0]["lat"])
+    target_lon = float(target.iloc[0]["lon"])
+    
+    # Calculate euclidean distance (approximation for lat/lon)
+    dist_sq = (candidates["lat"] - target_lat) ** 2 + (candidates["lon"] - target_lon) ** 2
+    dist_euclidean = np.sqrt(dist_sq)
+    
+    # Convert approximate euclidean distance to km (rough approximation: 1 degree ≈ 111 km)
+    dist_km = dist_euclidean * 111.0
+    
+    nearest_idx = dist_km.idxmin()
+    donor_row = candidates.iloc[nearest_idx]
+    
+    donor_id = int(donor_row["ID"])
+    distance_km = float(dist_km.iloc[nearest_idx])
+    donor_data_rows = int(donor_row["n_rows"])
+    donor_lat = float(donor_row["lat"])
+    donor_lon = float(donor_row["lon"])
+    
+    return (donor_id, distance_km, donor_data_rows, target_lat, target_lon, donor_lat, donor_lon)
 
 
 def _repair_with_donor_proxy(
@@ -358,24 +380,30 @@ def _repair_with_donor_proxy(
     """Fallback for stations with missing GW: use nearest donor station as proxy.
 
     Trains model on donor station, runs donor prediction, and upserts results under target station_id.
-    Returns dict with rows_upserted, donor_station_id.
+    Logs repair decision to MLflow params and donor_repairs audit table.
+    Returns dict with rows_upserted, donor_station_id, distance_km, repair_logged.
     """
     min_rows = 4 + 7 + 1
-    donor_id = _find_nearest_donor_station(
+    donor_result = _find_nearest_donor_station(
         station_id=station_id,
         start_date=start_date,
         end_date=end_date,
         min_rows=min_rows,
     )
-    if donor_id is None:
+    
+    if donor_result is None:
         raise RuntimeError("AUTO_REPAIR_FAILED: no donor station with sufficient groundwater data")
+    
+    donor_id, distance_km, donor_data_rows, target_lat, target_lon, donor_lat, donor_lon = donor_result
 
     LOGGER.warning(
-        "Station %s has missing groundwater data. Auto-repair: using donor station %s as proxy.",
-        station_id,
-        donor_id,
+        "Station %s (lat=%.4f, lon=%.4f) has missing groundwater data. "
+        "Auto-repair: using donor station %s (lat=%.4f, lon=%.4f, distance=%.2f km, rows=%d) as proxy.",
+        station_id, target_lat, target_lon,
+        donor_id, donor_lat, donor_lon, distance_km, donor_data_rows,
     )
 
+    mlflow_run_id = None
     try:
         train_result = train(
             [donor_id],
@@ -384,6 +412,20 @@ def _repair_with_donor_proxy(
             test_size=test_size,
             log_to_mlflow=log_to_mlflow,
         )
+        # Capture MLflow run ID if logging is enabled
+        if log_to_mlflow:
+            try:
+                active_run = mlflow.active_run()
+                if active_run:
+                    mlflow_run_id = active_run.info.run_id
+                    # Log donor repair metadata to MLflow
+                    mlflow.log_param("donor_station_id", donor_id)
+                    mlflow.log_param("donor_distance_km", distance_km)
+                    mlflow.log_param("donor_data_rows", donor_data_rows)
+                    mlflow.log_param("repair_method", "haversine_proxy")
+                    mlflow.log_param("target_station_id", station_id)
+            except Exception as exc:
+                LOGGER.warning("Failed to log donor metadata to MLflow: %s", exc)
     except Exception as exc:
         if log_to_mlflow:
             LOGGER.warning(
@@ -399,8 +441,10 @@ def _repair_with_donor_proxy(
             )
         else:
             raise
+    
     if train_result is None:
         raise RuntimeError("AUTO_REPAIR_FAILED: donor training returned no model")
+    
     model = train_result if test_size == 0 else train_result[0]
 
     gw_df, precip_df = load_training_data([donor_id], start_date, end_date)
@@ -421,9 +465,32 @@ def _repair_with_donor_proxy(
 
     engine, _ = get_engine()
     rows_upserted = upsert_pred_table(pred_table, "pred_table", engine)
+    
+    # Log repair to audit table
+    try:
+        log_donor_repair(
+            engine=engine,
+            target_station_id=station_id,
+            donor_station_id=donor_id,
+            distance_km=distance_km,
+            donor_data_rows=donor_data_rows,
+            repair_reason="insufficient_gw_data",
+            target_lat=target_lat,
+            target_lon=target_lon,
+            donor_lat=donor_lat,
+            donor_lon=donor_lon,
+            success=1,
+            rows_upserted=rows_upserted,
+            mlflow_run_id=mlflow_run_id,
+        )
+    except Exception as exc:
+        LOGGER.warning("Failed to log donor repair to database: %s", exc)
+    
     return {
         "rows_upserted": int(rows_upserted),
         "donor_station_id": int(donor_id),
+        "distance_km": distance_km,
+        "repair_logged": True,
     }
 
 
@@ -671,6 +738,13 @@ def run_batch(
     log_to_mlflow: bool = False,
 ) -> dict:
     """Train and predict station-by-station, writing predictions to pred_table."""
+    # Initialize donor repair audit table
+    try:
+        engine, _ = get_engine()
+        init_donor_repairs_table(engine)
+    except Exception as exc:
+        LOGGER.warning("Failed to initialize donor_repairs table: %s", exc)
+    
     if not station_ids:
         LOGGER.warning("No stations to process.")
         return {

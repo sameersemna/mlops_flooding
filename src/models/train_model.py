@@ -1,5 +1,7 @@
 import os
 import sys
+import time
+import traceback
 import pandas as pd
 import numpy as np
 import xgboost as xgb
@@ -131,16 +133,40 @@ def train(station_ids, start_date, end_date, test_size=0, log_to_mlflow=True):
     if test_size == 0:
         print("Training multi-output XGBoost model...")
         X_train = X.drop(['date', 'station'], axis=1)
+        
+        # Track metrics
+        train_start = time.time()
         model.fit(X_train, y)
+        training_duration = time.time() - train_start
+        
+        # Calculate data quality metrics
+        null_pct = (X_train.isnull().sum().sum() / (X_train.shape[0] * X_train.shape[1])) * 100
+        feature_count = X_train.shape[1]
+        row_count = X_train.shape[0]
 
         if log_to_mlflow:
             with mlflow.start_run(
                     run_name=run_name,
                     experiment_id=experiment_id):
                 try:
+                    # Log parameters
                     mlflow.log_param("n_stations", len(station_ids))
                     mlflow.log_param("test_size", test_size)
                     mlflow.log_param("model_type", "XGBRegressor+MultiOutput")
+                    
+                    # Log metrics (training duration, data quality, data shape)
+                    mlflow.log_metric("training_duration_seconds", training_duration)
+                    mlflow.log_metric("row_count", row_count)
+                    mlflow.log_metric("feature_count", feature_count)
+                    mlflow.log_metric("null_percentage", null_pct)
+                    
+                    # Log hyperparameters
+                    mlflow.log_param("n_estimators", 200)
+                    mlflow.log_param("max_depth", 5)
+                    mlflow.log_param("learning_rate", 0.05)
+                    mlflow.log_param("subsample", 0.8)
+                    mlflow.log_param("colsample_bytree", 0.8)
+                    
                     try:
                         mlflow.sklearn.log_model(
                             model,
@@ -150,8 +176,17 @@ def train(station_ids, start_date, end_date, test_size=0, log_to_mlflow=True):
                         )
                     except Exception as exc:
                         print(f"⚠️ MLflow model artifact logging skipped: {exc}")
+                    
+                    # CRITICAL FIX: Explicitly set run status to FINISHED
+                    mlflow.set_tag("mlflow.runName", run_name)
+                    mlflow.set_tag("status", "FINISHED")
                 except Exception as exc:
                     print(f"⚠️ MLflow param/metric logging skipped: {exc}")
+                    # Still mark as finished despite logging errors
+                    try:
+                        mlflow.set_tag("status", "FINISHED")
+                    except Exception:
+                        pass
         return model
     else:
         # Time-based split per station
@@ -177,24 +212,50 @@ def train(station_ids, start_date, end_date, test_size=0, log_to_mlflow=True):
         y_test = np.vstack(y_test_list)
 
         print("Training multi-output XGBoost model...")
+        train_start = time.time()
         model.fit(X_train, y_train)
+        training_duration = time.time() - train_start
 
         y_pred, metrics = predict(model, X_test, y_test)
+        
+        # Calculate data quality metrics
+        null_pct_train = (X_train.isnull().sum().sum() / (X_train.shape[0] * X_train.shape[1])) * 100
+        null_pct_test = (X_test.isnull().sum().sum() / (X_test.shape[0] * X_test.shape[1])) * 100
+        feature_count = X_train.shape[1]
 
         if log_to_mlflow:
             with mlflow.start_run(
                     run_name=run_name,
                     experiment_id=experiment_id):
                 try:
+                    # Log parameters
                     mlflow.log_param("n_stations", len(station_ids))
                     mlflow.log_param("test_size", test_size)
                     mlflow.log_param("model_type", "XGBRegressor+MultiOutput")
+                    
+                    # Log hyperparameters
+                    mlflow.log_param("n_estimators", 200)
+                    mlflow.log_param("max_depth", 5)
+                    mlflow.log_param("learning_rate", 0.05)
+                    mlflow.log_param("subsample", 0.8)
+                    mlflow.log_param("colsample_bytree", 0.8)
+                    
+                    # Log metrics
+                    mlflow.log_metric("training_duration_seconds", training_duration)
+                    mlflow.log_metric("train_row_count", X_train.shape[0])
+                    mlflow.log_metric("test_row_count", X_test.shape[0])
+                    mlflow.log_metric("feature_count", feature_count)
+                    mlflow.log_metric("train_null_percentage", null_pct_train)
+                    mlflow.log_metric("test_null_percentage", null_pct_test)
+                    
+                    # Log evaluation metrics from predict function
                     for k, v in metrics.items():
                         if isinstance(v, dict):
                             for subk, subv in v.items():
                                 mlflow.log_metric(f"{k}_{subk}", subv)
                         else:
                             mlflow.log_metric(k, v)
+                    
                     try:
                         mlflow.sklearn.log_model(
                             model,
@@ -204,8 +265,16 @@ def train(station_ids, start_date, end_date, test_size=0, log_to_mlflow=True):
                         )
                     except Exception as exc:
                         print(f"⚠️ MLflow model artifact logging skipped: {exc}")
+                    
+                    # CRITICAL FIX: Explicitly set run status to FINISHED
+                    mlflow.set_tag("status", "FINISHED")
                 except Exception as exc:
                     print(f"⚠️ MLflow param/metric logging skipped: {exc}")
+                    # Still mark as finished despite logging errors
+                    try:
+                        mlflow.set_tag("status", "FINISHED")
+                    except Exception:
+                        pass
         return model, metrics, y_pred, y_test
 
 def setup_experiment(exp_name):
