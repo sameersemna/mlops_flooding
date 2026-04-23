@@ -27,14 +27,30 @@ def run_mlflow_server_from_config():
         DB_NAME=DB_NAME_MLFLOW
     )
 
+    default_artifact_root = config['artifacts'].get(
+        'default_artifact_root', 'mlflow-artifacts:/'
+    )
+
     # Build the mlflow server command as a list of strings
     command = [
         "mlflow", "server",
         "--host", config['server']['host'],
         "--port", config['server']['port'],
-        "--backend-store-uri", config['artifacts']['backend_store_uri'],
-        "--default-artifact-root", config['artifacts']['default_artifact_root']
+        "--backend-store-uri", backend_store_uri,
+        "--default-artifact-root", default_artifact_root,
     ]
+
+    # Serve artifacts via the tracking server so remote clients don't write to
+    # local file:// paths directly (which leads to FAILED logged models).
+    serve_artifacts = config['artifacts'].get('serve_artifacts', 'true').strip().lower() in {
+        '1', 'true', 'yes', 'on'
+    }
+    artifacts_destination = config['artifacts'].get('artifacts_destination', '/mlflow/artifacts')
+    if serve_artifacts:
+        command.extend([
+            "--serve-artifacts",
+            "--artifacts-destination", artifacts_destination,
+        ])
 
     # Print the command to the console for debugging
     print("Starting MLflow server with the following command:")

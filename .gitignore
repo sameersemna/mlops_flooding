@@ -128,3 +128,4 @@ src/flow/*.csv
 
 __init__
 .venv
+logs

@@ -36,11 +36,22 @@ def build_features(gw_df, precip_df):
     all_feature_rows = []
     all_target_rows = []
 
+    feature_cols = ([f'gw_lag_{i}' for i in reversed(range(1, N_GW_LAGS + 1))] +
+                    ['prcp_sum_14', 'prcp_sum_30'] + ['month'])
+
+    if gw_df is None or gw_df.empty:
+        raise ValueError("INSUFFICIENT_DATA: groundwater dataframe is empty")
+    if precip_df is None or precip_df.empty:
+        raise ValueError("INSUFFICIENT_DATA: precipitation dataframe is empty")
+
     # Process each station separately
     for station in gw_df['station'].unique():
         station_gw = gw_df[gw_df['station'] == station].drop('station', axis=1)
         station_precip = precip_df[precip_df['station'] == station].drop(
             'station', axis=1)
+
+        if len(station_gw) < (N_GW_LAGS + PREDICTION_HORIZON + 1):
+            continue
 
         feature_rows = []
         target_rows = []
@@ -102,12 +113,16 @@ def build_features(gw_df, precip_df):
     # TO DATAFRAME AND ARRAYS
     # --------------------------
 
+    if not all_feature_rows:
+        raise ValueError(
+            "INSUFFICIENT_DATA: no feature rows generated after lag/target construction"
+        )
+
     X = pd.DataFrame(all_feature_rows)
     X = X.apply(pd.to_numeric)  #, errors='coerce')
     y = np.array(all_target_rows)  # Shape: (n_samples, 7)
 
     # Optional: name columns
-    X.columns = ([f'gw_lag_{i}' for i in reversed(range(1, N_GW_LAGS + 1))] +
-                 ['prcp_sum_14', 'prcp_sum_30'] + ['month'])
+    X.columns = feature_cols
 
     return X, y

@@ -98,9 +98,13 @@ def load_training_data(station_ids, start_date, end_date):
                 engine,
                 parse_dates=['date'])
         gw_df.set_index('date', inplace=True)
+        gw_df = gw_df.sort_index()
         gw_df['value'] = gw_df['value'].astype(float)
         gw_df = gw_df.dropna(subset=['value'])
         gw_df['station'] = int(station_id)
+
+        if gw_df.empty:
+            continue
 
         # Load precipitation for this station
         lat, lon = get_precip_coords_for_station(station_id, engine)
@@ -108,19 +112,31 @@ def load_training_data(station_ids, start_date, end_date):
             f"SELECT date, precipitation FROM precip_table WHERE ABS(lat - '{lat}') < 0.0001 AND ABS(lon - '{lon}') < 0.0001  AND date BETWEEN '{start_date}' AND '{end_date}'",
             engine,
             parse_dates=['date'])
-        precip_df.set_index('date', inplace=True)
-        precip_df['precipitation'] = precip_df['precipitation'].astype(float)
-        precip_df['station'] = int(station_id)
+        if precip_df.empty:
+            # Fallback: allow training to continue by assuming 0 precipitation where data is unavailable.
+            precip_aligned = pd.Series(0.0, index=gw_df.index, name='precipitation')
+        else:
+            precip_df.set_index('date', inplace=True)
+            precip_df = precip_df.sort_index()
+            precip_df = precip_df[~precip_df.index.duplicated(keep='first')]
+            precip_df['precipitation'] = precip_df['precipitation'].astype(float)
 
-        # Get intersection of dates in both DataFrames for this station
-        common_dates = gw_df.index.intersection(precip_df.index)
-        gw_df = gw_df.loc[common_dates]
-        precip_df = precip_df.loc[common_dates]
+            # Align precipitation to groundwater dates and repair gaps.
+            precip_aligned = precip_df['precipitation'].reindex(gw_df.index)
+            precip_aligned = precip_aligned.interpolate(method='time').ffill().bfill().fillna(0.0)
+
+        precip_df = pd.DataFrame({'precipitation': precip_aligned}, index=gw_df.index)
+        precip_df['station'] = int(station_id)
 
         all_gw_data.append(gw_df)
         all_precip_data.append(precip_df)
 
     # Concatenate all station data
+    if not all_gw_data or not all_precip_data:
+        empty_gw = pd.DataFrame(columns=['value', 'station'])
+        empty_precip = pd.DataFrame(columns=['precipitation', 'station'])
+        return empty_gw, empty_precip
+
     combined_gw_df = pd.concat(all_gw_data)
     combined_precip_df = pd.concat(all_precip_data)
 

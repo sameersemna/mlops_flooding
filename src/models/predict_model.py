@@ -23,7 +23,8 @@ def predict_station(station_id,
                     model,
                     start_date,
                     end_date,
-                    log_to_mlflow=False):
+                    log_to_mlflow=False,
+                    return_row_count=False):
     """
     Predicts groundwater levels for a given station and date range using a trained model.
     """
@@ -54,8 +55,10 @@ def predict_station(station_id,
     )
 
     pred_table["day"] = pred_table["day"].str.replace("day_", "").astype(int)
-    upsert_pred_table(pred_table, 'pred_table', engine)
+    rows_upserted = upsert_pred_table(pred_table, 'pred_table', engine)
     # pred_table.to_sql('pred_table', engine, if_exists='replace', index=False)
+    if return_row_count:
+        return results, rows_upserted
     return results
 
 def upsert_pred_table(df: pd.DataFrame, table_name: str, engine: Engine):
@@ -102,10 +105,12 @@ def upsert_pred_table(df: pd.DataFrame, table_name: str, engine: Engine):
         
         # Success message
         print(f"✅ Bulk upsert complete: {len(records)} records processed for table '{table_name}'.")
+        return len(records)
 
     except Exception as e:
         # Error message
         print(f"❌ Bulk upsert failed for table '{table_name}': {e}")
+        return 0
 
 
 def predict(model, X, y=None):

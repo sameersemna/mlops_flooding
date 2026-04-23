@@ -2,6 +2,7 @@ import streamlit as st
 import requests
 import pandas as pd
 import plotly.io as pio
+import json
 import re
 from constants import BACKEND_URL, DATA_TABLES, SQL_TABLE_LIMIT_DEFAULT, TITLE, BACKEND_PORT, get_engine
 from pathlib import Path
@@ -25,6 +26,32 @@ INIT_KEY = 'metrics_initialized'
 REGISTRY = CollectorRegistry()
 DEV_ALERT = "Only working on Locally Dockerized Developer Environment, due to peer dependencies"
 assets_dir = Path(__file__).parent / "assets"
+
+
+def _load_map_figure(path: str):
+    """Load a Plotly JSON figure and migrate deprecated scattermapbox traces
+    to scattermap (Maplibre-based) so that the Mapbox GL WebGL initializer is
+    not invoked.  The layout key ``mapbox`` is also renamed to ``map``.
+    """
+    with open(path, "r") as f:
+        fig_dict = json.load(f)
+
+    def _patch_traces(traces):
+        for trace in traces:
+            if trace.get("type") == "scattermapbox":
+                trace["type"] = "scattermap"
+                trace["subplot"] = "map"
+
+    _patch_traces(fig_dict.get("data", []))
+    for frame in fig_dict.get("frames", []):
+        _patch_traces(frame.get("data", []))
+
+    layout = fig_dict.get("layout", {})
+    if "mapbox" in layout:
+        layout["map"] = layout.pop("mapbox")
+
+    return pio.from_json(json.dumps(fig_dict))
+
 
 # --- 2. Custom Log Handler for Metrics ---
 class PrometheusLogHandler(logging.Handler):
@@ -214,11 +241,11 @@ if page == pages[1]:
     tab1, tab2, tab3 = st.tabs(["GW Distribution", "Precipitation Distribution", "Source Maps"])
 
     with tab1:
-        fig = pio.read_json('./assets/groundwater_stations_map.json')
+        fig = _load_map_figure('./assets/groundwater_stations_map.json')
         st.plotly_chart(fig)
 
     with tab2:
-        fig_2 = pio.read_json('./assets/precipitation_plot.json')
+        fig_2 = _load_map_figure('./assets/precipitation_plot.json')
         st.plotly_chart(fig_2)
     
     with tab3:
