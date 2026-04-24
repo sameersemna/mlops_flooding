@@ -50,6 +50,26 @@ Resources to refer to:
 ### Phase Two
 - train a first model
 - train a deep learning model with GPUs
+
+### Phase Two Complete ✅
+- ✅ Model training with XGBoost (MultiOutputRegressor, 7-day horizon)
+- ✅ Confidence intervals on predictions (90% CI, horizon-scaled)
+- ✅ Batch pipeline with parallelism, retries, donor repair
+- ✅ MLflow experiment tracking
+- ✅ Batch run audit trail (DB-backed)
+- ✅ Prediction visualization (obs + pred + CI bands)
+- ✅ Flood risk assessment (low/medium/high/critical badges)
+- ✅ Live monitoring dashboard (batch status, model registry)
+
+**New in Phase 2:**
+- Predictions now include confidence intervals (lower/upper bounds)
+- Batch runs tracked in `batch_runs` table with summary JSON
+- 3 new FastAPI endpoints: `/models`, `/batch_status`, `/risk_assessment`
+- Streamlit monitoring tab shows live batch and model metrics
+- Charts render with CI shading and station height reference lines
+
+See `IMPLEMENTATION_NOTES.md` for technical details and `QUICK_START_NEXT_PHASE.md` for deployment guide.
+
 ### Phase Three
 - scaling, containerization
 - automized experiment tracking
