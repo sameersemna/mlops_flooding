@@ -32,26 +32,34 @@ def predict_station(station_id,
     predict_start = time.time()
     gw_df, precip_df = load_training_data([station_id], start_date, end_date)
     X, y = build_features(gw_df, precip_df)  # <-- get y if available
-    results = predict(model, X, y)
+
+    # Compute GW std from recent observations for uncertainty intervals
+    gw_std = None
+    if not gw_df.empty:
+        gw_values = gw_df["value"].dropna()
+        if len(gw_values) >= 2:
+            gw_std = float(gw_values.std())
+
+    results = predict(model, X, y, gw_std=gw_std)
     prediction_duration = time.time() - predict_start
 
+    # results is (predictions, metrics_or_None, predictions_lower, predictions_upper)
+    pred_values, pred_metrics, pred_lower, pred_upper = results
+
     # Optionally log metrics to MLflow
-    if log_to_mlflow and y is not None:
+    mlflow_run_id = None
+    if log_to_mlflow and pred_metrics is not None:
         with mlflow.start_run(run_name=f"predict_station_{station_id}"):
             try:
-                for day, m in results[1].items():
+                for day, m in pred_metrics.items():
                     mlflow.log_metric(f"{day}_RMSE", m["RMSE"])
                     mlflow.log_metric(f"{day}_MAE", m["MAE"])
                     mlflow.log_metric(f"{day}_R2", m["R2"])
-                
-                # Log prediction timing and data metrics
                 mlflow.log_metric("prediction_duration_seconds", prediction_duration)
                 mlflow.log_metric("prediction_rows", X.shape[0])
-                
                 run = mlflow.active_run()
-                print("Active run_id: {}".format(run.info.run_id))
-                
-                # CRITICAL FIX: Explicitly set run status to FINISHED
+                if run:
+                    mlflow_run_id = run.info.run_id
                 mlflow.set_tag("status", "FINISHED")
             except Exception as exc:
                 print(f"⚠️ MLflow prediction logging skipped: {exc}")
@@ -59,26 +67,43 @@ def predict_station(station_id,
                     mlflow.set_tag("status", "FINISHED")
                 except Exception:
                     pass
-    
-    engine, _ = get_engine()
-    pred_table = pd.DataFrame(results[0])
-    pred_table['station'] = station_id
-    pred_table['date'] = gw_df.index[-len(pred_table):].values
-    pred_table = pred_table.melt(
-        id_vars=["date", "station"],  # keep these fixed
-        value_vars=[
-            "day_1", "day_2", "day_3", "day_4", "day_5", "day_6", "day_7"
-        ],  # columns to unpivot
-        var_name="day",  # new column for former column names
-        value_name="value"  # new column for values
-    )
 
-    pred_table["day"] = pred_table["day"].str.replace("day_", "").astype(int)
-    rows_upserted = upsert_pred_table(pred_table, 'pred_table', engine)
-    # pred_table.to_sql('pred_table', engine, if_exists='replace', index=False)
+    engine, _ = get_engine()
+    n_rows = len(gw_df)
+    pred_df = pd.DataFrame(pred_values)
+    pred_lower_df = pd.DataFrame(pred_lower)
+    pred_upper_df = pd.DataFrame(pred_upper)
+
+    pred_df['station'] = station_id
+    pred_df['date'] = gw_df.index[-len(pred_df):].values
+
+    day_cols = [f"day_{i}" for i in range(1, PREDICTION_HORIZON + 1)]
+    pred_long = pred_df.melt(
+        id_vars=["date", "station"],
+        value_vars=day_cols,
+        var_name="day",
+        value_name="value",
+    )
+    pred_long["day"] = pred_long["day"].str.replace("day_", "").astype(int)
+
+    # Melt lower / upper bounds with same index
+    pred_lower_df['date'] = gw_df.index[-len(pred_lower_df):].values
+    pred_upper_df['date'] = gw_df.index[-len(pred_upper_df):].values
+    lower_long = pred_lower_df.melt(id_vars=["date"], value_vars=day_cols, var_name="day", value_name="value_lower")
+    upper_long = pred_upper_df.melt(id_vars=["date"], value_vars=day_cols, var_name="day", value_name="value_upper")
+    lower_long["day"] = lower_long["day"].str.replace("day_", "").astype(int)
+    upper_long["day"] = upper_long["day"].str.replace("day_", "").astype(int)
+
+    pred_long = pred_long.merge(lower_long, on=["date", "day"]).merge(upper_long, on=["date", "day"])
+    pred_long["model_name"] = f"model_station_{station_id}"
+    if mlflow_run_id:
+        pred_long["mlflow_run_id"] = mlflow_run_id
+
+    rows_upserted = upsert_pred_table(pred_long, 'pred_table', engine)
+
     if return_row_count:
-        return results, rows_upserted
-    return results
+        return (pred_values, pred_metrics, pred_lower, pred_upper), rows_upserted
+    return (pred_values, pred_metrics, pred_lower, pred_upper)
 
 def upsert_pred_table(df: pd.DataFrame, table_name: str, engine: Engine):
     """
@@ -96,7 +121,8 @@ def upsert_pred_table(df: pd.DataFrame, table_name: str, engine: Engine):
     """
     # Convert the entire DataFrame into a list of dictionaries (records).
     # This format is optimized for SQLAlchemy's bulk insert/execute methods.
-    records = df[['date', 'station', 'day', 'value']].to_dict('records')
+    keep_cols = [c for c in ['date', 'station', 'day', 'value', 'value_lower', 'value_upper', 'model_name'] if c in df.columns]
+    records = df[keep_cols].to_dict('records')
 
     try:
         # 1. Reflect the target table metadata
@@ -106,11 +132,12 @@ def upsert_pred_table(df: pd.DataFrame, table_name: str, engine: Engine):
         # 2. Define the base INSERT statement
         insert_stmt = insert(table)
 
-        # 3. Define the ON DUPLICATE KEY UPDATE clause
-        # The 'value' field is updated if a row matching the unique keys ('date', 'station') is found.
-        upsert_stmt = insert_stmt.on_duplicate_key_update(
-            value=insert_stmt.inserted.value
-        )
+        # 3. Define the ON DUPLICATE KEY UPDATE clause — update value + CI cols
+        update_dict = {"value": insert_stmt.inserted.value}
+        for ci_col in ("value_lower", "value_upper", "model_name"):
+            if ci_col in keep_cols:
+                update_dict[ci_col] = getattr(insert_stmt.inserted, ci_col)
+        upsert_stmt = insert_stmt.on_duplicate_key_update(**update_dict)
 
         # 4. Execute the statement in a single transaction
         # The 'with engine.begin() as conn:' block:
@@ -132,19 +159,26 @@ def upsert_pred_table(df: pd.DataFrame, table_name: str, engine: Engine):
         return 0
 
 
-def predict(model, X, y=None):
+def predict(model, X, y=None, gw_std=None):
     """
-    Generates multi-output predictions for a station using the provided model and input features.
+    Generates multi-output predictions with uncertainty intervals.
     If true values are provided, computes evaluation metrics.
+    Confidence intervals use residual-based uncertainty: CI half-width = z * gw_std * sqrt(day).
+    gw_std: std of recent groundwater observations (used for CI). If None, uses residuals when y provided.
     """
     y_pred = model.predict(X)
 
     predictions = {}
+    predictions_lower = {}
+    predictions_upper = {}
     metrics = {}
+    residual_stds = {}
 
     print("\n" + "=" * 50)
     print("MULTI-OUTPUT PREDICTION RESULTS")
     print("=" * 50)
+
+    Z_90 = 1.645  # 90% confidence interval
 
     for day in range(PREDICTION_HORIZON):
         day_key = f"day_{day+1}"
@@ -153,16 +187,30 @@ def predict(model, X, y=None):
 
         if y is not None:
             y_day = y[:, day]
+            residuals = y_day - y_pred_day
             rmse = np.sqrt(mean_squared_error(y_day, y_pred_day))
             mae = mean_absolute_error(y_day, y_pred_day)
             r2 = r2_score(y_day, y_pred_day)
             metrics[day_key] = {"RMSE": rmse, "MAE": mae, "R2": r2}
+            residual_stds[day_key] = float(np.std(residuals))
             print(f"{day_key:>8}: RMSE={rmse:.3f}, MAE={mae:.3f}, R2={r2:.3f}")
 
+        # CI half-width: grows with horizon and scales with GW variability
+        if gw_std is not None:
+            ci_half = Z_90 * gw_std * np.sqrt(day + 1)
+        elif day_key in residual_stds:
+            ci_half = Z_90 * residual_stds[day_key]
+        else:
+            # Fallback: 5% of predicted value, min 0.05 m
+            ci_half = np.maximum(np.abs(y_pred_day) * 0.05, 0.05)
+
+        predictions_lower[day_key] = y_pred_day - ci_half
+        predictions_upper[day_key] = y_pred_day + ci_half
+
     if y is not None:
-        return predictions, metrics
+        return predictions, metrics, predictions_lower, predictions_upper
     else:
-        return predictions
+        return predictions, None, predictions_lower, predictions_upper
 
 
 if __name__ == "__main__":

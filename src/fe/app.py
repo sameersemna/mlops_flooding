@@ -12,7 +12,13 @@ from streamlit_folium import st_folium
 # import time
 # from user_interface import run_user_interface
 from datetime import date, timedelta
-from user_interface import create_map, plot_multiple_stations, plot_abs_gw_history
+from user_interface import (
+    create_map,
+    plot_multiple_stations,
+    plot_abs_gw_history,
+    create_obs_pred_fig,
+    create_risk_badge,
+)
 import logging
 import threading
 from prometheus_client import start_http_server, Counter, Gauge, CollectorRegistry
@@ -401,13 +407,58 @@ if page == "Model Train & Predict":
             params = {
                 "station_id": station_id_pred,
                 "start_date": start_date_pred,
-                "end_date": end_date_pred
+                "end_date": end_date_pred,
             }
             with st.spinner("Predicting..."):
-                response = requests.get(f"{BACKEND_URL}/predict",
-                                        params=params)
-            st.write("Prediction run complete.")
-            # st.json(response.json())
+                response = requests.get(
+                    f"{BACKEND_URL}/predict",
+                    params=params,
+                    timeout=90,
+                )
+
+            if response.status_code != 200:
+                st.error(f"Prediction failed with status {response.status_code}.")
+                st.json(response.json())
+            else:
+                payload = response.json()
+                if payload.get("error"):
+                    st.error(payload["error"])
+                else:
+                    st.success("Prediction run complete.")
+
+                    obs_df = get_station_gw_history(
+                        engine,
+                        int(station_id_pred),
+                        start_date_pred,
+                        end_date_pred,
+                        gw_columns,
+                    )
+                    pred_df = pd.read_sql(
+                        f"SELECT date, station, day, value, value_lower, value_upper "
+                        f"FROM pred_table "
+                        f"WHERE station = {int(station_id_pred)} "
+                        f"AND date = '{start_date_pred}' "
+                        f"ORDER BY day",
+                        engine,
+                    )
+                    if not pred_df.empty:
+                        pred_df["date"] = pd.to_datetime(pred_df["date"]) + pd.to_timedelta(
+                            pred_df["day"].astype(int), unit="d"
+                        )
+                        station_height = float(df_stations.loc[int(station_id_pred), "height"])
+                        fig = create_obs_pred_fig(
+                            obs_df,
+                            pred_df,
+                            title=f"Station {station_id_pred}: Observed vs Predicted Groundwater",
+                            station_height=station_height,
+                        )
+                        st.plotly_chart(fig, use_container_width=True)
+                    else:
+                        st.warning(
+                            "Prediction API ran, but no rows were found in pred_table for this station/date."
+                        )
+        except requests.exceptions.RequestException as e:
+            st.error(f"Prediction request failed: backend not reachable ({e})")
         except Exception as e:
             st.error(f"Prediction request failed: {e}")
 
@@ -724,6 +775,10 @@ if page==pages[3]: # User Interface
                 end_date_str = end_date.strftime("%Y-%m-%d")
                 pred_date_str = pred_date.strftime("%Y-%m-%d")
 
+                # Persist date window for downstream risk assessment widgets
+                st.session_state["selected_start_date_str"] = start_date_str
+                st.session_state["selected_pred_date_str"] = pred_date_str
+
                 # find closest stations to the new points
                 user_lats=points['lat']
                 user_lons=points['lon']
@@ -814,6 +869,42 @@ if page==pages[3]: # User Interface
             .drop(columns=["date", "station_id"], axis=1, errors="ignore")
         )
 
+        st.subheader("Flood Risk Assessment")
+        risk_start = st.session_state.get("selected_start_date_str")
+        risk_end = st.session_state.get("selected_pred_date_str")
+        if risk_start and risk_end:
+            for _, point in points.iterrows():
+                station_id = int(point["Closest Station ID"])
+                point_name = point.get("name", f"Station {station_id}")
+                try:
+                    r = requests.get(
+                        f"{BACKEND_URL}/risk_assessment",
+                        params={
+                            "station_id": station_id,
+                            "start_date": risk_start,
+                            "end_date": risk_end,
+                        },
+                        timeout=20,
+                    )
+                    if r.status_code == 200:
+                        risk = r.json()
+                        badge_html = create_risk_badge(
+                            str(risk.get("risk_level", "low")),
+                            risk.get("margin_m"),
+                        )
+                        st.markdown(
+                            f"**{point_name}** (Station {station_id}): {badge_html}",
+                            unsafe_allow_html=True,
+                        )
+                    else:
+                        st.warning(
+                            f"Risk check failed for station {station_id} (HTTP {r.status_code})."
+                        )
+                except requests.exceptions.RequestException as exc:
+                    st.warning(f"Risk check unavailable for station {station_id}: {exc}")
+        else:
+            st.info("Fetch predictions first to run risk assessment for selected points.")
+
         st.info("Select a point to view its absolute Groundwater history.")
         # Now choice is just visualization, no recomputation
         # Create descriptive labels
@@ -842,7 +933,46 @@ if page==pages[3]: # User Interface
 if page==pages[4]: # Monitoring
     st.header('Monitoring')
 
-    tab1, tab2, tab3, tab4 = st.tabs(["MLFlow", "Prometheus", "Grafana", "AWS / SkySQL Azure"])
+    tab0, tab1, tab2, tab3, tab4 = st.tabs(["Live Status", "MLFlow", "Prometheus", "Grafana", "AWS / SkySQL Azure"])
+
+    with tab0:
+        st.header("Live Status")
+        col_a, col_b = st.columns(2)
+
+        with col_a:
+            st.subheader("Recent Batch Runs")
+            try:
+                resp = requests.get(f"{BACKEND_URL}/batch_status", timeout=15)
+                if resp.status_code == 200:
+                    payload = resp.json() or {}
+                    data = payload.get("batch_runs", [])
+                    if data:
+                        df_batch = pd.DataFrame(data)
+                        st.metric("Recent Runs", len(df_batch))
+                        st.dataframe(df_batch, use_container_width=True)
+                    else:
+                        st.info("No batch run records found yet.")
+                else:
+                    st.warning(f"Could not load batch status (HTTP {resp.status_code}).")
+            except requests.exceptions.RequestException as exc:
+                st.error(f"Backend unavailable for batch status: {exc}")
+
+        with col_b:
+            st.subheader("Model Registry")
+            try:
+                resp = requests.get(f"{BACKEND_URL}/models", timeout=15)
+                if resp.status_code == 200:
+                    payload = resp.json() or {}
+                    models = payload.get("models", [])
+                    st.metric("Registered Models", len(models))
+                    if models:
+                        st.dataframe(pd.DataFrame(models), use_container_width=True)
+                    else:
+                        st.info("No registered models found.")
+                else:
+                    st.warning(f"Could not load models (HTTP {resp.status_code}).")
+            except requests.exceptions.RequestException as exc:
+                st.error(f"Backend unavailable for model registry: {exc}")
 
     with tab1:
         st.header("MLFlow")

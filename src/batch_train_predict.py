@@ -722,6 +722,51 @@ def preflight_check_stations(
     }
 
 
+def _log_batch_run_start(engine, station_ids, start_date, end_date) -> int | None:
+    """Insert a batch_runs row and return the new batch_id (or None on error)."""
+    try:
+        with engine.begin() as conn:
+            result = conn.execute(
+                text("""
+                    INSERT INTO batch_runs (start_time, status, num_stations, start_date, end_date)
+                    VALUES (:now, 'running', :n, :sd, :ed)
+                """),
+                {"now": datetime.datetime.now(), "n": len(station_ids), "sd": start_date, "ed": end_date},
+            )
+            return result.lastrowid
+    except Exception as exc:
+        LOGGER.warning("Failed to log batch run start: %s", exc)
+        return None
+
+
+def _log_batch_run_end(engine, batch_id, summary: dict) -> None:
+    """Update batch_runs row with final status and summary."""
+    if batch_id is None:
+        return
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text("""
+                    UPDATE batch_runs
+                    SET end_time=:now, status=:status, num_succeeded=:ok, num_failed=:fail,
+                        num_skipped=:skip, total_rows_upserted=:rows, summary_json=:js
+                    WHERE batch_id=:bid
+                """),
+                {
+                    "now": datetime.datetime.now(),
+                    "status": "failed" if summary.get("failed") else "completed",
+                    "ok": len(summary.get("succeeded", [])),
+                    "fail": len(summary.get("failed", [])),
+                    "skip": len(summary.get("skipped", [])) + len(summary.get("skipped_non_retryable", [])),
+                    "rows": summary.get("total_rows_upserted", 0),
+                    "js": json.dumps(summary, default=str)[:65000],
+                    "bid": batch_id,
+                },
+            )
+    except Exception as exc:
+        LOGGER.warning("Failed to log batch run end: %s", exc)
+
+
 def run_batch(
     station_ids: List[int],
     start_date: str,
@@ -738,22 +783,28 @@ def run_batch(
     log_to_mlflow: bool = False,
 ) -> dict:
     """Train and predict station-by-station, writing predictions to pred_table."""
-    # Initialize donor repair audit table
+    # Initialize donor repair audit table and batch_runs logging
+    _batch_engine = None
+    _batch_id = None
     try:
-        engine, _ = get_engine()
-        init_donor_repairs_table(engine)
+        _batch_engine, _ = get_engine()
+        init_donor_repairs_table(_batch_engine)
+        _batch_id = _log_batch_run_start(_batch_engine, station_ids, start_date, end_date)
     except Exception as exc:
         LOGGER.warning("Failed to initialize donor_repairs table: %s", exc)
     
     if not station_ids:
         LOGGER.warning("No stations to process.")
-        return {
+        summary = {
             "processed": 0,
             "succeeded": [],
             "failed": [],
             "skipped": [],
             "total_runtime_seconds": 0.0,
         }
+        if _batch_engine is not None:
+            _log_batch_run_end(_batch_engine, _batch_id, summary)
+        return summary
 
     skipped = []
 
@@ -778,7 +829,7 @@ def run_batch(
 
     if total == 0:
         LOGGER.warning("No stations left to process after resume filtering.")
-        return {
+        summary = {
             "processed": 0,
             "succeeded": [],
             "failed": [],
@@ -787,6 +838,9 @@ def run_batch(
             "total_rows_upserted": 0,
             "total_runtime_seconds": 0.0,
         }
+        if _batch_engine is not None:
+            _log_batch_run_end(_batch_engine, _batch_id, summary)
+        return summary
 
     LOGGER.info(
         "Processing %d stations from %s to %s (test_size=%s)",
@@ -800,7 +854,7 @@ def run_batch(
         LOGGER.info("DRY-RUN mode — no training or DB writes will happen.")
         for i, sid in enumerate(station_ids, 1):
             LOGGER.info("[DRY-RUN] [%d/%d] Would process station %s", i, total, sid)
-        return {
+        summary = {
             "processed": 0,
             "succeeded": [],
             "failed": [],
@@ -810,6 +864,9 @@ def run_batch(
             "dry_run": True,
             "would_process": station_ids,
         }
+        if _batch_engine is not None:
+            _log_batch_run_end(_batch_engine, _batch_id, summary)
+        return summary
 
     batch_t0 = time.perf_counter()
 
@@ -1040,7 +1097,7 @@ def run_batch(
                 item["donor_station_id"],
             )
 
-    return {
+    summary = {
         "processed": len(succeeded) + len(failed) + len(skipped_non_retryable),
         "succeeded": succeeded,
         "failed": [{"station_id": sid, "error": err} for sid, err in failed],
@@ -1050,6 +1107,12 @@ def run_batch(
         "total_rows_upserted": total_rows,
         "total_runtime_seconds": total_elapsed,
     }
+
+    # Persist batch run summary to the database
+    if _batch_engine is not None:
+        _log_batch_run_end(_batch_engine, _batch_id, summary)
+
+    return summary
 
 
 def main() -> int:

@@ -72,20 +72,10 @@ def plot_abs_gw_history(df, choice,station_height=None):
 
 
 @st.cache_data
-def create_obs_pred_fig(obs_df, pred_df, y_range=None, title="Observations vs Predictions"):
+def create_obs_pred_fig(obs_df, pred_df, y_range=None, title="Observations vs Predictions", station_height=None):
     """
     Plot observations and predictions in different colors in Streamlit.
-
-    Parameters
-    ----------
-    obs_df : pd.DataFrame
-        Must have 'timestamp' and 'value' columns for observations.
-    pred_df : pd.DataFrame
-        Must have 'timestamp' and 'value' columns for predictions.
-    y_range : tuple (min, max), optional
-        Y-axis range to fix. If None, auto-scale.
-    title : str
-        Chart title.
+    Includes 90% confidence interval shading and optional flood-risk reference line.
     """
     fig = go.Figure()
 
@@ -96,20 +86,49 @@ def create_obs_pred_fig(obs_df, pred_df, y_range=None, title="Observations vs Pr
             y=obs_df["value"],
             mode="lines",
             name="Observations",
-            line=dict(color="blue"),
+            line=dict(color="royalblue"),
         )
     )
+
+    # CI shading (upper then lower, filled area)
+    if "value_upper" in pred_df.columns and "value_lower" in pred_df.columns:
+        ci_upper = pred_df["value_upper"].fillna(pred_df["value"])
+        ci_lower = pred_df["value_lower"].fillna(pred_df["value"])
+        fig.add_trace(
+            go.Scatter(
+                x=pd.concat([pred_df["date"], pred_df["date"][::-1]]),
+                y=pd.concat([ci_upper, ci_lower[::-1]]),
+                fill="toself",
+                fillcolor="rgba(255,100,100,0.15)",
+                line=dict(color="rgba(255,255,255,0)"),
+                name="90% CI",
+                showlegend=True,
+                hoverinfo="skip",
+            )
+        )
 
     # Predictions trace (future)
     fig.add_trace(
         go.Scatter(
             x=pred_df["date"],
             y=pred_df["value"],
-            mode="lines",
+            mode="lines+markers",
             name="Predictions",
-            line=dict(color="red", dash="dash"),  # dashed for distinction
+            line=dict(color="crimson", dash="dash"),
+            marker=dict(size=5),
         )
     )
+
+    # Flood risk reference line
+    if station_height is not None:
+        fig.add_hline(
+            y=station_height,
+            line_dash="solid",
+            line_color="orange",
+            line_width=2,
+            annotation_text=f"⚠️ Station height {station_height:.2f} m",
+            annotation_position="bottom right",
+        )
 
     if y_range:
         fig.update_yaxes(range=y_range)
@@ -130,6 +149,7 @@ def create_obs_pred_fig(obs_df, pred_df, y_range=None, title="Observations vs Pr
             type="date",
         ),
         title=title,
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
     )
 
     return fig
@@ -157,11 +177,13 @@ def plot_multiple_stations(obs_df, pred_df, points, start_date=None, end_date=No
     pred_df["date"] = pd.to_datetime(pred_df["date"])
     fig = go.Figure()
 
+    has_ci = "value_lower" in pred_df.columns and "value_upper" in pred_df.columns
+
     stations = obs_df["station"].unique()
 
     for station in stations:
-        obs_station = obs_df[obs_df["station"] == station]
-        pred_station = pred_df[pred_df["station"] == station]
+        obs_station = obs_df[obs_df["station"] == station].copy()
+        pred_station = pred_df[pred_df["station"] == station].copy()
 
         obs_mean = obs_station["value"].mean()
         obs_station["value"] = obs_station["value"] - obs_mean
@@ -169,15 +191,33 @@ def plot_multiple_stations(obs_df, pred_df, points, start_date=None, end_date=No
 
         user_pointname = points[points["Closest Station ID"] == int(station)]["name"].values[0]
 
+        # CI shading
+        if has_ci and not pred_station.empty:
+            ci_upper = pred_station["value_upper"].fillna(pred_station["value"]) - obs_mean
+            ci_lower = pred_station["value_lower"].fillna(pred_station["value"]) - obs_mean
+            fig.add_trace(
+                go.Scatter(
+                    x=pd.concat([pred_station["date"], pred_station["date"][::-1]]),
+                    y=pd.concat([ci_upper, ci_lower[::-1]]),
+                    fill="toself",
+                    fillcolor="rgba(255,100,100,0.12)",
+                    line=dict(color="rgba(255,255,255,0)"),
+                    name=f"{user_pointname} 90% CI",
+                    legendgroup=f"{station}",
+                    showlegend=False,
+                    hoverinfo="skip",
+                )
+            )
+
         # Observations
         fig.add_trace(
             go.Scatter(
                 x=obs_station["date"],
                 y=obs_station["value"],
                 mode="lines",
-                name= f"{user_pointname} (Station {station})",# f"{station}",
-                line=dict(color=None),  # Let Plotly auto-choose
-                legendgroup=f"{station}",  # 🔗 Link both traces in the legend
+                name=f"{user_pointname} (Station {station})",
+                line=dict(color=None),
+                legendgroup=f"{station}",
             )
         )
 
@@ -186,10 +226,11 @@ def plot_multiple_stations(obs_df, pred_df, points, start_date=None, end_date=No
             go.Scatter(
                 x=pred_station["date"],
                 y=pred_station["value"],
-                mode="lines",
+                mode="lines+markers",
                 name=f"{station} - Pred",
-                line=dict(dash="dot", color=None),  # Auto color
-                legendgroup=f"{station}",  # 🔗 Link both traces in the legend
+                line=dict(dash="dot", color=None),
+                marker=dict(size=4),
+                legendgroup=f"{station}",
                 showlegend=False,
             )
         )
@@ -239,3 +280,34 @@ def plot_multiple_stations(obs_df, pred_df, points, start_date=None, end_date=No
         title=title,
     )
     return fig
+
+
+# ---------------------------------------------------------------------------
+# Flood risk helpers
+# ---------------------------------------------------------------------------
+
+_RISK_COLORS = {
+    "low": ("#2ecc71", "🟢"),
+    "medium": ("#f39c12", "🟡"),
+    "high": ("#e67e22", "🟠"),
+    "critical": ("#e74c3c", "🔴"),
+}
+
+
+def create_risk_badge(risk_level: str, margin_m: float | None = None) -> str:
+    """Return an HTML badge string for a flood risk level.
+
+    Parameters
+    ----------
+    risk_level : str
+        One of 'low', 'medium', 'high', 'critical'.
+    margin_m : float or None
+        Distance between predicted GW peak and station height in metres.
+    """
+    color, emoji = _RISK_COLORS.get(risk_level.lower(), ("#95a5a6", "⚪"))
+    label = risk_level.upper()
+    margin_str = f" (margin: {margin_m:+.2f} m)" if margin_m is not None else ""
+    return (
+        f'<span style="background:{color};color:white;padding:4px 10px;'
+        f'border-radius:8px;font-weight:bold;">{emoji} {label}{margin_str}</span>'
+    )

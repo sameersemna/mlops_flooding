@@ -30,7 +30,9 @@ DATA_TABLES = {
     "stations_meta": "Stations Meta",
     "gw_table": "Ground Water",
     "precip_table": "Precipitation",
-    "pred_table": "Prediction Results"
+    "pred_table": "Prediction Results",
+    "batch_runs": "Batch Pipeline Runs",
+    "monitoring_events": "Monitoring Events",
 }
 
 DATE_START = '2022-01-01'

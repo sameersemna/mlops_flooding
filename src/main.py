@@ -21,7 +21,7 @@ from sklearn.metrics import accuracy_score
 import time
 import requests
 import json
-from typing import List, Dict
+from typing import List, Dict, Optional
 
 import logging
 from prometheus_fastapi_instrumentator import Instrumentator
@@ -63,7 +63,57 @@ def init_db():
                 station VARCHAR(50) NOT NULL,
                 day INT,
                 value FLOAT,
+                value_lower FLOAT,
+                value_upper FLOAT,
+                model_name VARCHAR(100),
+                mlflow_run_id VARCHAR(100),
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
                 PRIMARY KEY (date, station, day)
+            );
+        """)
+
+        # Add new columns to pred_table if they don't exist (migration)
+        for col_def in [
+            ("value_lower", "FLOAT"),
+            ("value_upper", "FLOAT"),
+            ("model_name", "VARCHAR(100)"),
+            ("mlflow_run_id", "VARCHAR(100)"),
+            ("created_at", "DATETIME DEFAULT CURRENT_TIMESTAMP"),
+        ]:
+            try:
+                cursor.execute(
+                    f"ALTER TABLE pred_table ADD COLUMN {col_def[0]} {col_def[1]};"
+                )
+            except Exception:
+                pass  # Column already exists
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS batch_runs (
+                batch_id INT AUTO_INCREMENT PRIMARY KEY,
+                start_time DATETIME NOT NULL,
+                end_time DATETIME,
+                status VARCHAR(20) NOT NULL DEFAULT 'running',
+                num_stations INT,
+                num_succeeded INT DEFAULT 0,
+                num_failed INT DEFAULT 0,
+                num_skipped INT DEFAULT 0,
+                total_rows_upserted INT DEFAULT 0,
+                start_date VARCHAR(20),
+                end_date VARCHAR(20),
+                summary_json TEXT,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            );
+        """)
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS monitoring_events (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                event_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                event_type VARCHAR(50) NOT NULL,
+                station_id INT,
+                batch_id INT,
+                message TEXT,
+                severity VARCHAR(20) DEFAULT 'info'
             );
         """)
 
@@ -295,10 +345,20 @@ def predict_endpoint(station_id: int, start_date: str, end_date: str):
         if results is None:
             return {"error": "No prediction results returned."}
         if isinstance(results, tuple):
-            predictions, metrics = results
+            predictions = results[0]
+            metrics = results[1] if len(results) > 1 else None
+            lower = results[2] if len(results) > 2 else None
+            upper = results[3] if len(results) > 3 else None
             predictions = to_serializable(predictions)
             metrics = to_serializable(metrics)
-            return {"predictions": predictions, "metrics": metrics}
+            lower = to_serializable(lower)
+            upper = to_serializable(upper)
+            return {
+                "predictions": predictions,
+                "metrics": metrics,
+                "predictions_lower": lower,
+                "predictions_upper": upper,
+            }
         else:
             predictions = to_serializable(results)
             return {"predictions": predictions}
@@ -346,21 +406,152 @@ class UploadPayload(BaseModel):
 
 @app.post("/fetch_predictions")
 def fetch_predictions_from_db(payload: UploadPayload):
+    """
+    Fetch actual model predictions from pred_table for the given points and date range,
+    plus groundwater observation history for context.
+    """
     start_date = payload.date_range.start_date
     end_date = payload.date_range.end_date
     points = payload.points
 
-    print(points)
-    print(start_date)
-    print(end_date)
-
     engine, _ = get_engine()
-    print(engine)
     try:
-        predictions_df = pd.read_sql(f"SELECT * FROM gw_table WHERE date BETWEEN '{start_date}' AND '{end_date}'",engine) # numpy type
-        predictions = df_to_json_safe(predictions_df)
-        metrics_df = pd.read_sql(f"SELECT * FROM stations_meta WHERE ID BETWEEN 100 AND 105",engine) # numpy type
-        metrics = df_to_json_safe(metrics_df)
-        return {"predictions": predictions, "history": metrics}
+        station_ids = [p.get("Closest Station ID") or p.get("id") for p in points if p]
+        station_ids = [int(s) for s in station_ids if s is not None]
+
+        if station_ids:
+            ids_csv = ",".join(str(s) for s in station_ids)
+            predictions_df = pd.read_sql(
+                f"SELECT date, station, day, value, value_lower, value_upper, model_name "
+                f"FROM pred_table "
+                f"WHERE station IN ({ids_csv}) AND date BETWEEN '{start_date}' AND '{end_date}' "
+                f"ORDER BY station, date, day",
+                engine,
+            )
+            history_df = pd.read_sql(
+                f"SELECT date, station, value FROM gw_table "
+                f"WHERE station IN ({ids_csv}) AND date BETWEEN '{start_date}' AND '{end_date}' "
+                f"ORDER BY station, date",
+                engine,
+            )
+        else:
+            predictions_df = pd.DataFrame(columns=["date", "station", "day", "value", "value_lower", "value_upper", "model_name"])
+            history_df = pd.DataFrame(columns=["date", "station", "value"])
+
+        return {
+            "predictions": df_to_json_safe(predictions_df),
+            "history": df_to_json_safe(history_df),
+        }
     except Exception as e:
-        print(f"Error fetching predictions: {e}")
+        from fastapi import HTTPException
+        raise HTTPException(status_code=500, detail=f"Error fetching predictions: {e}")
+
+
+@app.get("/models")
+def list_models():
+    """List available trained models from MLflow registry."""
+    try:
+        client = MlflowClient()
+        registered = client.search_registered_models()
+        result = []
+        for rm in registered:
+            latest = rm.latest_versions
+            result.append({
+                "name": rm.name,
+                "versions": [
+                    {
+                        "version": v.version,
+                        "stage": v.current_stage,
+                        "run_id": v.run_id,
+                        "status": v.status,
+                    }
+                    for v in latest
+                ],
+            })
+        return {"models": result, "count": len(result)}
+    except Exception as e:
+        return {"models": [], "error": str(e)}
+
+
+@app.get("/batch_status")
+def get_batch_status(limit: int = 10):
+    """Return recent batch run summaries from the database."""
+    engine, _ = get_engine()
+    try:
+        df = pd.read_sql(
+            f"SELECT * FROM batch_runs ORDER BY start_time DESC LIMIT {int(limit)}",
+            engine,
+        )
+        return {"batch_runs": df_to_json_safe(df)}
+    except Exception as e:
+        return {"batch_runs": [], "error": str(e)}
+
+
+@app.get("/risk_assessment")
+def risk_assessment(
+    station_id: int,
+    prediction_date: Optional[str] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+):
+    """
+    Compute flood risk level for a station based on predicted GW vs station height.
+    Returns: risk_level (low/medium/high/critical), predicted_value, station_height, margin_m.
+    """
+    engine, _ = get_engine()
+    try:
+        meta = pd.read_sql(
+            f"SELECT height FROM stations_meta WHERE ID = {int(station_id)}", engine
+        )
+        if meta.empty:
+            return {"error": "Station not found"}
+        station_height = float(meta.iloc[0]["height"])
+
+        # Backward-compatible query modes:
+        # 1) prediction_date=<yyyy-mm-dd> (legacy)
+        # 2) start_date/end_date window (frontend integration)
+        if prediction_date:
+            pred = pd.read_sql(
+                f"SELECT value, date FROM pred_table WHERE station = {int(station_id)} "
+                f"AND date = '{prediction_date}' ORDER BY day DESC LIMIT 1",
+                engine,
+            )
+        elif start_date and end_date:
+            pred = pd.read_sql(
+                f"SELECT value, date FROM pred_table WHERE station = {int(station_id)} "
+                f"AND date BETWEEN '{start_date}' AND '{end_date}' "
+                f"ORDER BY date DESC, day DESC LIMIT 1",
+                engine,
+            )
+            prediction_date = end_date
+        else:
+            return {
+                "error": "Provide either prediction_date or start_date and end_date"
+            }
+
+        if pred.empty:
+            return {"error": "No predictions for this station/date"}
+        predicted_value = float(pred.iloc[0]["value"])
+        prediction_date = str(pred.iloc[0]["date"])[:10]
+        margin_m = station_height - predicted_value
+
+        if margin_m > 2.0:
+            risk = "low"
+        elif margin_m > 1.0:
+            risk = "medium"
+        elif margin_m > 0.2:
+            risk = "high"
+        else:
+            risk = "critical"
+
+        return {
+            "station_id": station_id,
+            "prediction_date": prediction_date,
+            "predicted_value": predicted_value,
+            "station_height": station_height,
+            "margin_m": round(margin_m, 3),
+            "risk_level": risk,
+        }
+    except Exception as e:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=500, detail=str(e))
