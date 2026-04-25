@@ -1,5 +1,7 @@
 import io
 import os
+import functools
+import time as _time
 import pandas as pd
 import mysql.connector
 from fastapi import FastAPI, UploadFile, File
@@ -49,14 +51,15 @@ def get_db_connection():
 
 def init_db():
     """Initializes the database by creating the databases if they don't exist."""
+    db_name = os.getenv("DB_NAME", "mlops_database")
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
-        cursor.execute("CREATE DATABASE IF NOT EXISTS mlops_database;")
+        cursor.execute(f"CREATE DATABASE IF NOT EXISTS {db_name};")
         cursor.execute("CREATE DATABASE IF NOT EXISTS mlflow_db;")
 
-        # Use mlops_database and create pred_table if it doesn't exist
-        cursor.execute("USE mlops_database;")
+        # Use the configured database
+        cursor.execute(f"USE {db_name};")
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS pred_table (
                 date DATE NOT NULL,
@@ -117,6 +120,18 @@ def init_db():
             );
         """)
 
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS user_preferences (
+                pref_id INT AUTO_INCREMENT PRIMARY KEY,
+                user_key VARCHAR(100) NOT NULL UNIQUE,
+                selected_stations TEXT,
+                start_date VARCHAR(20),
+                end_date VARCHAR(20),
+                favorite_stations TEXT,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+            );
+        """)
+
         conn.commit()
         cursor.close()
         conn.close()
@@ -128,6 +143,41 @@ def init_db():
 def on_startup():
     """Runs database initialization on application startup."""
     init_db()
+
+
+# ---------------------------------------------------------------------------
+# Performance profiling decorator
+# ---------------------------------------------------------------------------
+_SLOW_ENDPOINT_THRESHOLD_S = float(os.environ.get("SLOW_ENDPOINT_THRESHOLD_S", "2.0"))
+
+
+def timed_endpoint(fn):
+    """Decorator that measures endpoint execution time and logs slow calls to monitoring_events."""
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        t0 = _time.perf_counter()
+        result = fn(*args, **kwargs)
+        elapsed = _time.perf_counter() - t0
+        logger.info("Endpoint %s completed in %.3fs", fn.__name__, elapsed)
+        if elapsed >= _SLOW_ENDPOINT_THRESHOLD_S:
+            try:
+                conn = get_db_connection()
+                cursor = conn.cursor()
+                cursor.execute(
+                    "INSERT INTO monitoring_events (event_type, message, severity) VALUES (%s, %s, %s)",
+                    (
+                        "slow_endpoint",
+                        f"{fn.__name__} took {elapsed:.3f}s (threshold {_SLOW_ENDPOINT_THRESHOLD_S}s)",
+                        "warning",
+                    ),
+                )
+                conn.commit()
+                cursor.close()
+                conn.close()
+            except Exception as _e:
+                logger.debug("Could not log slow endpoint to DB: %s", _e)
+        return result
+    return wrapper
 
 
 @app.get("/")
@@ -290,6 +340,7 @@ class TrainRequest(BaseModel):
     start_date: str
     end_date: str
     test_size: float = 0.2
+    model_type: str = "xgboost"  # "xgboost" or "ensemble"
 
 
 class PredictRequest(BaseModel):
@@ -307,32 +358,36 @@ def to_serializable(obj):
 
 
 @app.post("/train")
+@timed_endpoint
 def train_endpoint(req: TrainRequest):
     """
     Trains a model for given stations and date range.
+    Supports model_type='xgboost' (default) or model_type='ensemble'.
     """
     try:
-        from models.train_model import train
-        result = train(req.station_ids, req.start_date, req.end_date,
-                       req.test_size)
+        if req.model_type == "ensemble":
+            from models.train_model import train_ensemble
+            result = train_ensemble(req.station_ids, req.start_date, req.end_date, req.test_size)
+        else:
+            from models.train_model import train
+            result = train(req.station_ids, req.start_date, req.end_date, req.test_size)
+
         if req.test_size == 0:
-            model = result
-            return {
-                "message": "Training complete",
-                "registration": "Successful"
-            }
+            return {"message": "Training complete", "model_type": req.model_type, "registration": "Successful"}
         else:
             model, metrics, predictions, y_test = result
             return {
                 "message": "Training complete",
+                "model_type": req.model_type,
                 "metrics": metrics,
-                "registration": "Successful"
+                "registration": "Successful",
             }
     except Exception as e:
         return {"error": f"An error occurred during training: {e}"}
 
 
 @app.get("/predict")
+@timed_endpoint
 def predict_endpoint(station_id: int, start_date: str, end_date: str):
     """
     Predicts groundwater levels for a given station and date range.
@@ -405,6 +460,7 @@ class UploadPayload(BaseModel):
 
 
 @app.post("/fetch_predictions")
+@timed_endpoint
 def fetch_predictions_from_db(payload: UploadPayload):
     """
     Fetch actual model predictions from pred_table for the given points and date range,
@@ -555,3 +611,189 @@ def risk_assessment(
     except Exception as e:
         from fastapi import HTTPException
         raise HTTPException(status_code=500, detail=str(e))
+
+
+# ---------------------------------------------------------------------------
+# Export predictions endpoint
+# ---------------------------------------------------------------------------
+
+from fastapi.responses import StreamingResponse
+import csv
+import io as _io
+
+
+@app.get("/export_predictions")
+def export_predictions(
+    station_id: Optional[int] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    format: str = "json",
+):
+    """
+    Export predictions from pred_table with optional filters.
+    Supports format=json (default) or format=csv.
+    """
+    engine, _ = get_engine()
+    try:
+        conditions = []
+        params: dict = {}
+        if station_id is not None:
+            conditions.append(f"station = {int(station_id)}")
+        if start_date:
+            conditions.append("date >= :start_date")
+            params["start_date"] = start_date
+        if end_date:
+            conditions.append("date <= :end_date")
+            params["end_date"] = end_date
+
+        where = ("WHERE " + " AND ".join(conditions)) if conditions else ""
+        query = f"""
+            SELECT date, station, day, value, value_lower, value_upper, model_name, created_at
+            FROM pred_table
+            {where}
+            ORDER BY station, date, day
+        """
+        from sqlalchemy import text as _sa_text
+        with engine.connect() as _conn:
+            df = pd.read_sql(_sa_text(query), _conn, params=params if params else {})
+
+        if format.lower() == "csv":
+            output = _io.StringIO()
+            df.to_csv(output, index=False)
+            output.seek(0)
+            filename = f"predictions_{station_id or 'all'}_{start_date or 'start'}_{end_date or 'end'}.csv"
+            return StreamingResponse(
+                iter([output.getvalue()]),
+                media_type="text/csv",
+                headers={"Content-Disposition": f"attachment; filename={filename}"},
+            )
+        return df_to_json_safe(df)
+    except Exception as e:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=500, detail=f"Export failed: {e}")
+
+
+# ---------------------------------------------------------------------------
+# Monitoring events endpoint
+# ---------------------------------------------------------------------------
+
+@app.get("/monitoring_events")
+def get_monitoring_events(limit: int = 50, severity: Optional[str] = None):
+    """Return recent monitoring events (slow endpoint logs, etc.)."""
+    engine, _ = get_engine()
+    try:
+        sev_filter = f"AND severity = '{severity}'" if severity else ""
+        df = pd.read_sql(
+            f"SELECT * FROM monitoring_events {sev_filter} ORDER BY event_time DESC LIMIT {int(limit)}",
+            engine,
+        )
+        return {"events": df_to_json_safe(df)}
+    except Exception as e:
+        return {"events": [], "error": str(e)}
+
+
+# ---------------------------------------------------------------------------
+# Feature importance endpoint
+# ---------------------------------------------------------------------------
+
+@app.get("/feature_importance")
+def feature_importance(station_id: int):
+    """Return XGBoost feature importances for a trained station model."""
+    try:
+        from models.utils import load_model_from_registry
+        model = load_model_from_registry(f"model_station_{station_id}")
+        # MultiOutputRegressor wraps sub-estimators
+        if hasattr(model, "estimators_"):
+            # Average importance across all day-horizon estimators
+            importances = np.mean(
+                [est.feature_importances_ for est in model.estimators_], axis=0
+            )
+            feature_names = [f"gw_lag_{i}" for i in range(4, 0, -1)] + [
+                "prcp_sum_14", "prcp_sum_30", "month"
+            ]
+            # Trim if lengths differ (model may have different feature count)
+            n = min(len(importances), len(feature_names))
+            result = [
+                {"feature": feature_names[i], "importance": float(importances[i])}
+                for i in range(n)
+            ]
+            result.sort(key=lambda x: x["importance"], reverse=True)
+            return {"station_id": station_id, "importances": result}
+        return {"station_id": station_id, "importances": [], "note": "Model has no feature_importances_"}
+    except Exception as e:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=500, detail=f"Feature importance failed: {e}")
+
+
+# ---------------------------------------------------------------------------
+# User preferences endpoints
+# ---------------------------------------------------------------------------
+
+import json as _json_mod
+
+
+class UserPrefsRequest(BaseModel):
+    user_key: str = "default"
+    selected_stations: Optional[List[int]] = None
+    start_date: Optional[str] = None
+    end_date: Optional[str] = None
+    favorite_stations: Optional[List[int]] = None
+
+
+@app.get("/user_preferences")
+def get_user_preferences(user_key: str = "default"):
+    """Load saved user preferences by user_key."""
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute(
+            "SELECT * FROM user_preferences WHERE user_key = %s", (user_key,)
+        )
+        row = cursor.fetchone()
+        cursor.close()
+        conn.close()
+        if not row:
+            return {"user_key": user_key, "found": False}
+        # Deserialize JSON lists
+        for field in ("selected_stations", "favorite_stations"):
+            if row.get(field):
+                try:
+                    row[field] = _json_mod.loads(row[field])
+                except Exception:
+                    pass
+        row["found"] = True
+        return row
+    except Exception as e:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=500, detail=f"Failed to load preferences: {e}")
+
+
+@app.post("/user_preferences")
+def save_user_preferences(req: UserPrefsRequest):
+    """Save or update user preferences."""
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        sel = _json_mod.dumps(req.selected_stations) if req.selected_stations is not None else None
+        fav = _json_mod.dumps(req.favorite_stations) if req.favorite_stations is not None else None
+        cursor.execute(
+            """
+            INSERT INTO user_preferences (user_key, selected_stations, start_date, end_date, favorite_stations)
+            VALUES (%s, %s, %s, %s, %s)
+            ON DUPLICATE KEY UPDATE
+                selected_stations = VALUES(selected_stations),
+                start_date = VALUES(start_date),
+                end_date = VALUES(end_date),
+                favorite_stations = VALUES(favorite_stations),
+                updated_at = CURRENT_TIMESTAMP
+            """,
+            (req.user_key, sel, req.start_date, req.end_date, fav),
+        )
+        conn.commit()
+        cursor.close()
+        conn.close()
+        return {"saved": True, "user_key": req.user_key}
+    except Exception as e:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=500, detail=f"Failed to save preferences: {e}")
+

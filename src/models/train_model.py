@@ -287,6 +287,185 @@ def setup_experiment(exp_name):
     return experiment_id
 
 
+# ---------------------------------------------------------------------------
+# Ensemble training helper
+# ---------------------------------------------------------------------------
+
+def _build_ensemble_base_models():
+    """Return a list of (name, base_estimator) tuples for the ensemble."""
+    from sklearn.linear_model import Ridge
+    from sklearn.ensemble import GradientBoostingRegressor
+
+    return [
+        (
+            "xgboost",
+            xgb.XGBRegressor(
+                n_estimators=200, max_depth=5, learning_rate=0.05,
+                subsample=0.8, colsample_bytree=0.8, random_state=42,
+            ),
+        ),
+        (
+            "ridge",
+            Ridge(alpha=1.0),
+        ),
+        (
+            "gbr",
+            GradientBoostingRegressor(
+                n_estimators=100, max_depth=4, learning_rate=0.1, random_state=42,
+            ),
+        ),
+    ]
+
+
+class EnsembleMultiOutputRegressor:
+    """Average-prediction ensemble of MultiOutputRegressors.
+
+    Stores one ``MultiOutputRegressor`` per base model. At predict time it
+    returns the element-wise mean and std across models, enabling a simple
+    model-spread confidence interval.
+    """
+
+    def __init__(self, base_models):
+        self.base_models = base_models  # list of (name, estimator)
+        self.estimators_ = []
+        self.names_ = []
+
+    def fit(self, X, y):
+        from sklearn.base import clone as _clone
+
+        self.estimators_ = []
+        self.names_ = []
+        for name, base in self.base_models:
+            model = MultiOutputRegressor(_clone(base))
+            model.fit(X, y)
+            self.estimators_.append(model)
+            self.names_.append(name)
+        return self
+
+    def predict(self, X):
+        """Return mean prediction across all ensemble members."""
+        preds = np.array([m.predict(X) for m in self.estimators_])  # (n_models, n_samples, n_outputs)
+        return preds.mean(axis=0)
+
+    def predict_with_ci(self, X):
+        """Return (mean, lower, upper) each shaped (n_samples, n_outputs)."""
+        preds = np.array([m.predict(X) for m in self.estimators_])
+        mean = preds.mean(axis=0)
+        std = preds.std(axis=0)
+        lower = mean - 1.96 * std
+        upper = mean + 1.96 * std
+        return mean, lower, upper
+
+
+def train_ensemble(station_ids, start_date, end_date, test_size=0, log_to_mlflow=True):
+    """Train an ensemble of XGBoost + Ridge + GBR models.
+
+    The fitted ``EnsembleMultiOutputRegressor`` is registered in MLflow under
+    ``model_station_{station_ids[0]}_ensemble``.
+    """
+    gw_df, precip_df = load_training_data(station_ids, start_date, end_date)
+
+    experiment_id = None
+    if log_to_mlflow:
+        tracking_uri = _choose_tracking_uri()
+        mlflow.set_tracking_uri(tracking_uri)
+        experiment_id = setup_experiment("Groundwater_Prediction")
+
+    X_list, y_list, date_list, station_list = [], [], [], []
+    for station in station_ids:
+        gw_s = gw_df[gw_df["station"] == int(station)]
+        prcp_s = precip_df[precip_df["station"] == int(station)]
+        X_s, y_s = build_features(gw_s, prcp_s)
+        dates = gw_s.index[N_GW_LAGS: len(X_s) + N_GW_LAGS]
+        X_list.append(X_s)
+        y_list.append(y_s)
+        date_list.append(dates)
+        station_list.extend([int(station)] * len(X_s))
+
+    X = pd.concat(X_list, ignore_index=True)
+    y = np.vstack(y_list)
+    dates = np.concatenate(date_list)
+    X["date"] = dates
+    X["station"] = station_list
+
+    run_name = f"Ensemble_{datetime.datetime.now():%Y%m%d_%H%M%S}"
+
+    ensemble = EnsembleMultiOutputRegressor(_build_ensemble_base_models())
+
+    if test_size == 0:
+        X_train = X.drop(["date", "station"], axis=1)
+        train_start = time.time()
+        ensemble.fit(X_train, y)
+        training_duration = time.time() - train_start
+
+        if log_to_mlflow:
+            with mlflow.start_run(run_name=run_name, experiment_id=experiment_id):
+                try:
+                    mlflow.log_param("model_type", "Ensemble(XGBoost+Ridge+GBR)")
+                    mlflow.log_param("n_stations", len(station_ids))
+                    mlflow.log_metric("training_duration_seconds", training_duration)
+                    mlflow.log_metric("row_count", X_train.shape[0])
+                    reg_name = f"model_station_{station_ids[0]}_ensemble"
+                    mlflow.sklearn.log_model(
+                        ensemble,
+                        name=reg_name,
+                        registered_model_name=reg_name,
+                        input_example=X_train.head(1),
+                    )
+                    mlflow.set_tag("status", "FINISHED")
+                except Exception as exc:
+                    print(f"⚠️  MLflow ensemble logging skipped: {exc}")
+        return ensemble
+
+    # time-split variant (for evaluation)
+    X_train_list, X_test_list, y_train_list, y_test_list = [], [], [], []
+    for station in station_ids:
+        mask = X["station"] == int(station)
+        Xs = X[mask].sort_values("date").reset_index(drop=True)
+        ys = y[mask.values]
+        n = len(Xs)
+        idx = int(n * (1 - test_size))
+        X_train_list.append(Xs.iloc[:idx].drop(["station", "date"], axis=1))
+        X_test_list.append(Xs.iloc[idx:].drop(["station", "date"], axis=1))
+        y_train_list.append(ys[:idx])
+        y_test_list.append(ys[idx:])
+
+    X_train = pd.concat(X_train_list)
+    X_test = pd.concat(X_test_list)
+    y_train = np.vstack(y_train_list)
+    y_test = np.vstack(y_test_list)
+
+    train_start = time.time()
+    ensemble.fit(X_train, y_train)
+    training_duration = time.time() - train_start
+
+    y_pred_mean, y_lower, y_upper = ensemble.predict_with_ci(X_test)
+    metrics, *_ = predict(ensemble, X_test, y_test)  # reuse predict for metrics
+
+    if log_to_mlflow:
+        with mlflow.start_run(run_name=run_name, experiment_id=experiment_id):
+            try:
+                mlflow.log_param("model_type", "Ensemble(XGBoost+Ridge+GBR)")
+                mlflow.log_param("n_stations", len(station_ids))
+                mlflow.log_param("test_size", test_size)
+                mlflow.log_metric("training_duration_seconds", training_duration)
+                for k, v in metrics.items():
+                    if isinstance(v, dict):
+                        for sk, sv in v.items():
+                            mlflow.log_metric(f"{k}_{sk}", sv)
+                    else:
+                        mlflow.log_metric(k, v)
+                reg_name = f"model_station_{station_ids[0]}_ensemble"
+                mlflow.sklearn.log_model(
+                    ensemble, name=reg_name, registered_model_name=reg_name,
+                    input_example=X_train.head(1),
+                )
+                mlflow.set_tag("status", "FINISHED")
+            except Exception as exc:
+                print(f"⚠️  MLflow ensemble logging skipped: {exc}")
+    return ensemble, metrics, y_pred_mean, y_test
+
+
 if __name__ == "__main__":
     if len(sys.argv) != 5:
         print(

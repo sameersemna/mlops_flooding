@@ -203,6 +203,83 @@ def send_slack_notification(webhook_url: str, summary: dict) -> None:
         LOGGER.warning("Failed to send Slack notification: %s", exc)
 
 
+def send_slack_risk_alerts(webhook_url: str, end_date: str, threshold: str = "medium") -> None:
+    """Query pred_table and stations_meta to find stations with risk above threshold,
+    then post a Slack alert listing those stations.
+
+    threshold: 'medium' (high+critical), 'high' (critical only), or 'low' (all).
+    """
+    RISK_ORDER = {"low": 0, "medium": 1, "high": 2, "critical": 3}
+    min_risk = RISK_ORDER.get(threshold, 1)
+
+    try:
+        engine, _ = get_engine()
+        # Latest prediction value per station on or before end_date
+        df = pd.read_sql(
+            f"""
+            SELECT p.station, p.value AS predicted_value, s.height AS station_height
+            FROM pred_table p
+            JOIN stations_meta s ON s.ID = p.station
+            WHERE p.date <= '{end_date}'
+            ORDER BY p.station, p.date DESC, p.day DESC
+            """,
+            engine,
+        )
+        if df.empty:
+            LOGGER.info("Risk alerts: no prediction rows found, skipping Slack alert.")
+            return
+
+        # Take the most recent prediction per station
+        df = df.groupby("station").first().reset_index()
+
+        def _risk(margin: float) -> str:
+            if margin > 2.0:
+                return "low"
+            if margin > 1.0:
+                return "medium"
+            if margin > 0.2:
+                return "high"
+            return "critical"
+
+        df["margin_m"] = df["station_height"] - df["predicted_value"]
+        df["risk_level"] = df["margin_m"].apply(_risk)
+        df["risk_order"] = df["risk_level"].map(RISK_ORDER)
+
+        high_risk = df[df["risk_order"] >= min_risk].sort_values("risk_order", ascending=False)
+
+        if high_risk.empty:
+            LOGGER.info("Risk alerts: no stations above threshold '%s'.", threshold)
+            return
+
+        lines = []
+        for _, row in high_risk.iterrows():
+            emoji_map = {"critical": "🔴", "high": "🟠", "medium": "🟡"}
+            emoji = emoji_map.get(row["risk_level"], "⚠️")
+            lines.append(
+                f"{emoji} Station {int(row['station'])}: {row['risk_level'].upper()} "
+                f"(margin={row['margin_m']:.2f}m, predicted={row['predicted_value']:.2f}m)"
+            )
+
+        text = (
+            f"*⚠️ Flood Risk Alert — {len(high_risk)} station(s) above '{threshold}' risk*\n"
+            + "\n".join(lines[:20])  # cap at 20 stations per message
+        )
+        if len(high_risk) > 20:
+            text += f"\n_... and {len(high_risk) - 20} more_"
+
+        payload = json.dumps({"text": text}).encode("utf-8")
+        req = urllib.request.Request(
+            webhook_url,
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:  # noqa: S310
+            LOGGER.info("Risk alert Slack message sent (HTTP %s).", resp.status)
+    except Exception as exc:
+        LOGGER.warning("Failed to send Slack risk alerts: %s", exc)
+
+
 def send_email_notification(to_addr: str, summary: dict) -> None:
     """Send a batch summary email using SMTP settings from environment variables.
 
@@ -1209,6 +1286,20 @@ def main() -> int:
         help="Slack incoming webhook URL. When set, posts a summary after the batch completes.",
     )
     parser.add_argument(
+        "--slack-risk-alerts",
+        action="store_true",
+        help=(
+            "After batch, check pred_table for high-risk stations and post a Slack alert. "
+            "Requires --slack-webhook."
+        ),
+    )
+    parser.add_argument(
+        "--slack-risk-threshold",
+        default="medium",
+        choices=["low", "medium", "high"],
+        help="Minimum risk level to include in Slack risk alerts (default: medium).",
+    )
+    parser.add_argument(
         "--notify-email",
         default="",
         help=(
@@ -1395,6 +1486,8 @@ def main() -> int:
 
         if args.slack_webhook:
             send_slack_notification(args.slack_webhook, summary)
+            if args.slack_risk_alerts:
+                send_slack_risk_alerts(args.slack_webhook, args.end_date, threshold=args.slack_risk_threshold)
 
         if args.notify_email:
             send_email_notification(args.notify_email, summary)

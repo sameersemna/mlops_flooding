@@ -18,6 +18,7 @@ from user_interface import (
     plot_abs_gw_history,
     create_obs_pred_fig,
     create_risk_badge,
+    create_feature_importance_fig,
 )
 import logging
 import threading
@@ -261,7 +262,7 @@ if page == pages[1]:
         }
 
         choice = st.radio(
-            label="",
+            label="Select map view",
             options=list(img_options.keys()),
             horizontal=True,
             label_visibility="collapsed",
@@ -359,6 +360,12 @@ if page == "Model Train & Predict":
                                     min_value=0.0,
                                     max_value=1.0,
                                     value=0.2)
+        model_type = st.selectbox(
+            "Model Type",
+            options=["xgboost", "ensemble"],
+            index=0,
+            help="'ensemble' trains XGBoost + Ridge + GBR and averages predictions.",
+        )
         submitted_train = st.form_submit_button("Train Model")
 
         if station_id_select and submitted_train:
@@ -371,7 +378,8 @@ if page == "Model Train & Predict":
                     "station_ids": ids,
                     "start_date": start_date_text,
                     "end_date": end_date_text,
-                    "test_size": test_size
+                    "test_size": test_size,
+                    "model_type": model_type,
                 }
                 with st.spinner("Training model..."):
                     response = requests.post(f"{BACKEND_URL}/train",
@@ -426,6 +434,21 @@ if page == "Model Train & Predict":
                 else:
                     st.success("Prediction run complete.")
 
+                    # Save user preferences (last used station + dates)
+                    try:
+                        requests.post(
+                            f"{BACKEND_URL}/user_preferences",
+                            json={
+                                "user_key": "default",
+                                "selected_stations": [int(station_id_pred)],
+                                "start_date": start_date_pred,
+                                "end_date": end_date_pred,
+                            },
+                            timeout=5,
+                        )
+                    except Exception:
+                        pass  # preference save is best-effort
+
                     obs_df = get_station_gw_history(
                         engine,
                         int(station_id_pred),
@@ -453,6 +476,32 @@ if page == "Model Train & Predict":
                             station_height=station_height,
                         )
                         st.plotly_chart(fig, use_container_width=True)
+
+                        # --- Download predictions as CSV ---
+                        csv_pred = pred_df.to_csv(index=False).encode("utf-8")
+                        st.download_button(
+                            label="📥 Download Predictions as CSV",
+                            data=csv_pred,
+                            file_name=f"predictions_station_{station_id_pred}_{start_date_pred}.csv",
+                            mime="text/csv",
+                        )
+
+                        # --- Feature importance chart ---
+                        try:
+                            fi_resp = requests.get(
+                                f"{BACKEND_URL}/feature_importance",
+                                params={"station_id": station_id_pred},
+                                timeout=20,
+                            )
+                            if fi_resp.status_code == 200:
+                                fi_data = fi_resp.json()
+                                importances = fi_data.get("importances", [])
+                                if importances:
+                                    fi_fig = create_feature_importance_fig(importances, int(station_id_pred))
+                                    st.subheader("Feature Importance")
+                                    st.plotly_chart(fi_fig, use_container_width=True)
+                        except Exception:
+                            pass  # feature importance is optional, don't break the page
                     else:
                         st.warning(
                             "Prediction API ran, but no rows were found in pred_table for this station/date."
@@ -529,10 +578,50 @@ if page==pages[3]: # User Interface
     if "last_added_point" not in st.session_state:
             st.session_state.last_added_point = None
 
+    # --- Load user preferences from backend (once per session) ---
+    if "prefs_loaded" not in st.session_state:
+        try:
+            prefs_resp = requests.get(f"{BACKEND_URL}/user_preferences", params={"user_key": "default"}, timeout=5)
+            if prefs_resp.status_code == 200:
+                prefs = prefs_resp.json()
+                if prefs.get("found"):
+                    if prefs.get("start_date") and prefs.get("end_date"):
+                        try:
+                            st.session_state.slider_range = (
+                                date.fromisoformat(prefs["start_date"]),
+                                date.fromisoformat(prefs["end_date"]),
+                            )
+                        except Exception:
+                            pass
+        except Exception:
+            pass
+        st.session_state.prefs_loaded = True
+
     # ---------- FILTER STATIONS ----------
     # stations = stations_filtered.iloc[:100].rename(columns={"ID": "name"}).to_dict(orient="records")
     # stations = stations_df.iloc[::3].rename(columns={"ID": "name"}).to_dict(orient="records")
     stations = stations_df.iloc[:100].rename(columns={"ID": "name"}).to_dict(orient="records")
+
+    # Auto-seed one point so charts are not blank on first visit.
+    if (
+        stations
+        and not st.session_state.new_points
+        and "points_df" not in st.session_state
+        and not st.session_state.get("ui_auto_seeded", False)
+    ):
+        seed = stations[0]
+        st.session_state.new_points.append(
+            {
+                "id": 1,
+                "lat": float(seed["lat"]),
+                "lon": float(seed["lon"]),
+                "name": str(seed["name"]),
+            }
+        )
+        st.session_state.last_added_message = (
+            f"Auto-loaded {seed['name']} at {float(seed['lat']):.5f}, {float(seed['lon']):.5f}"
+        )
+        st.session_state.ui_auto_seeded = True
 
     # Map + Added points side by side
     st.markdown("### 🔎 Explore the map and track your custom points")
@@ -639,8 +728,16 @@ if page==pages[3]: # User Interface
             value=st.session_state.slider_range,
             key="date_slider_widget"
         )
-        start_input = st.text_input("Start date (YYYY-MM-DD)", value=str("2025-04-01"), key="start_input")
-        end_input = st.text_input("End date (YYYY-MM-DD)", value=str("2025-04-30"), key="end_input")
+        start_input = st.text_input(
+            "Start date (YYYY-MM-DD)",
+            value=str(st.session_state.slider_range[0]),
+            key="start_input",
+        )
+        end_input = st.text_input(
+            "End date (YYYY-MM-DD)",
+            value=str(st.session_state.slider_range[1]),
+            key="end_input",
+        )
 
         # Sync slider and text input
         try:
@@ -754,7 +851,11 @@ if page==pages[3]: # User Interface
             unsafe_allow_html=True
         )
         
-        if st.button("Fetch Predictions from database"):
+        auto_fetch = (
+            st.session_state.get("ui_auto_seeded", False)
+            and not st.session_state.get("ui_auto_fetched", False)
+        )
+        if st.button("Fetch Predictions from database") or auto_fetch:
             with st.spinner("Sending request to database..."):
                 start_date = st.session_state.slider_range[0]
                 end_date = st.session_state.slider_range[1]
@@ -810,6 +911,15 @@ if page==pages[3]: # User Interface
                         start_date_str,
                         gw_columns,
                     )
+                    if gw_cs_df.empty:
+                        # Fallback to a broader window so charts still render for sparse stations.
+                        gw_cs_df = get_station_gw_history(
+                            engine,
+                            int(closest_station['ID']),
+                            date(2022, 1, 1),
+                            pred_date_str,
+                            gw_columns,
+                        )
                     cs_pred_df = get_station_gw_history(
                         engine,
                         int(closest_station['ID']),
@@ -817,13 +927,48 @@ if page==pages[3]: # User Interface
                         pred_date_str,
                         gw_columns,
                     )
-                    cs_pred_df2 = pd.read_sql(f"SELECT * FROM pred_table WHERE station = {int(closest_station['ID'])} AND date = '{start_date_str}'", engine)
-                    cs_pred_df2["day"] = cs_pred_df2["date"] + pd.to_timedelta(cs_pred_df2["day"].astype(int), unit='d')
-                    cs_pred_df2.drop(columns=["date"], inplace=True)
-                    cs_pred_df2.rename(columns={"day": "date"}, inplace=True) # columns: date, station, value
-                    cs_pred_df2["station"] = cs_pred_df2["station"].astype(int)
+                    latest_pred_date_df = pd.read_sql(
+                        f"""
+                        SELECT MAX(date) AS pred_date
+                        FROM pred_table
+                        WHERE station = {int(closest_station['ID'])}
+                          AND date BETWEEN '{start_date_str}' AND '{pred_date_str}'
+                        """,
+                        engine,
+                    )
+
+                    latest_pred_date = latest_pred_date_df.iloc[0]["pred_date"]
+                    if pd.isna(latest_pred_date):
+                        latest_pred_date_df = pd.read_sql(
+                            f"""
+                            SELECT MAX(date) AS pred_date
+                            FROM pred_table
+                            WHERE station = {int(closest_station['ID'])}
+                              AND date <= '{pred_date_str}'
+                            """,
+                            engine,
+                        )
+                        latest_pred_date = latest_pred_date_df.iloc[0]["pred_date"]
+
+                    if pd.isna(latest_pred_date):
+                        cs_pred_df2 = pd.DataFrame(columns=["date", "station", "value"])
+                    else:
+                        pred_date_str_effective = pd.to_datetime(latest_pred_date).strftime("%Y-%m-%d")
+                        cs_pred_df2 = pd.read_sql(
+                            f"SELECT date, station, day, value FROM pred_table "
+                            f"WHERE station = {int(closest_station['ID'])} "
+                            f"AND date = '{pred_date_str_effective}'",
+                            engine,
+                        )
+                        cs_pred_df2["date"] = pd.to_datetime(cs_pred_df2["date"], errors="coerce")
+                        cs_pred_df2["day"] = pd.to_numeric(cs_pred_df2["day"], errors="coerce").fillna(0).astype(int)
+                        cs_pred_df2["day"] = pd.to_datetime(cs_pred_df2["date"]) + pd.to_timedelta(cs_pred_df2["day"].astype(int), unit='d')
+                        cs_pred_df2.drop(columns=["date"], inplace=True)
+                        cs_pred_df2.rename(columns={"day": "date"}, inplace=True) # columns: date, station, value
+                        cs_pred_df2["station"] = cs_pred_df2["station"].astype(int)
                     # st.dataframe(cs_pred_df2)
                     cs_pred_df3 = cs_pred_df2.pivot(index='station', columns='date', values='value') # columns are the dates
+                    cs_pred_df3.columns = [c.strftime("%Y-%m-%d") if hasattr(c, "strftime") else str(c) for c in cs_pred_df3.columns]
 
                     # Create new names
                     # new_names = {f"day_{i}": (start_date + timedelta(days=i)).strftime("%Y-%m-%d")
@@ -843,6 +988,7 @@ if page==pages[3]: # User Interface
                 st.session_state["cs_pred_df_all"] = pd.concat(pred_df_list)
                 st.session_state["cs_pred_df_all2"] = pd.concat(pred_df_list2)
                 st.session_state["cs_pred_df_all3"] = pd.concat(pred_df_list3)
+                st.session_state["ui_auto_fetched"] = True
 
 
     else:
@@ -864,10 +1010,18 @@ if page==pages[3]: # User Interface
         st.plotly_chart(fig, use_container_width=True)
 
         st.write("User Selected Points forecasted Groundwater Level (7 days):")
-        st.dataframe(
-            pd.concat([points.reset_index(drop=True), cs_pred_df_all3.reset_index(drop=True)], axis=1)
-            .drop(columns=["date", "station_id"], axis=1, errors="ignore")
-        )
+        summary_df = pd.concat([points.reset_index(drop=True), cs_pred_df_all3.reset_index(drop=True)], axis=1).drop(columns=["date", "station_id"], axis=1, errors="ignore")
+        st.dataframe(summary_df)
+
+        # --- Download all predictions as CSV ---
+        if not cs_pred_df_all2.empty:
+            csv_all_preds = cs_pred_df_all2.to_csv(index=False).encode("utf-8")
+            st.download_button(
+                label="📥 Download All Predictions as CSV",
+                data=csv_all_preds,
+                file_name="predictions_all_stations.csv",
+                mime="text/csv",
+            )
 
         st.subheader("Flood Risk Assessment")
         risk_start = st.session_state.get("selected_start_date_str")
@@ -942,7 +1096,7 @@ if page==pages[4]: # Monitoring
         with col_a:
             st.subheader("Recent Batch Runs")
             try:
-                resp = requests.get(f"{BACKEND_URL}/batch_status", timeout=15)
+                resp = requests.get(f"{BACKEND_URL}/batch_status", params={"limit": 30}, timeout=15)
                 if resp.status_code == 200:
                     payload = resp.json() or {}
                     data = payload.get("batch_runs", [])
@@ -950,6 +1104,42 @@ if page==pages[4]: # Monitoring
                         df_batch = pd.DataFrame(data)
                         st.metric("Recent Runs", len(df_batch))
                         st.dataframe(df_batch, use_container_width=True)
+
+                        # --- Historical batch trending ---
+                        import plotly.graph_objs as _go
+                        trend_df = df_batch.copy()
+                        if "start_time" in trend_df.columns:
+                            trend_df["start_time"] = pd.to_datetime(trend_df["start_time"], errors="coerce")
+                            trend_df = trend_df.sort_values("start_time")
+                            trend_fig = _go.Figure()
+                            if "num_succeeded" in trend_df.columns:
+                                trend_fig.add_trace(_go.Scatter(
+                                    x=trend_df["start_time"], y=trend_df["num_succeeded"],
+                                    mode="lines+markers", name="Succeeded",
+                                    line=dict(color="#2ecc71"),
+                                ))
+                            if "num_failed" in trend_df.columns:
+                                trend_fig.add_trace(_go.Scatter(
+                                    x=trend_df["start_time"], y=trend_df["num_failed"],
+                                    mode="lines+markers", name="Failed",
+                                    line=dict(color="#e74c3c"),
+                                ))
+                            if "total_rows_upserted" in trend_df.columns:
+                                trend_fig.add_trace(_go.Scatter(
+                                    x=trend_df["start_time"], y=trend_df["total_rows_upserted"],
+                                    mode="lines+markers", name="Rows Upserted",
+                                    line=dict(color="#3498db", dash="dot"),
+                                    yaxis="y2",
+                                ))
+                            trend_fig.update_layout(
+                                title="Batch Run History",
+                                xaxis=dict(title="Run Time"),
+                                yaxis=dict(title="Stations"),
+                                yaxis2=dict(title="Rows Upserted", overlaying="y", side="right", showgrid=False),
+                                legend=dict(orientation="h", y=1.1),
+                                height=300,
+                            )
+                            st.plotly_chart(trend_fig, use_container_width=True)
                     else:
                         st.info("No batch run records found yet.")
                 else:

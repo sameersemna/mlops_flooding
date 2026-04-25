@@ -21,7 +21,7 @@ DB_PORT = os.getenv("DB_PORT", 3306)
 DATABASE_URL = f"mysql+mysqlconnector://{DB_USER}:{DB_PASSWORD}@{DB_HOST}:{DB_PORT}/{DB_NAME}"
 
 BACKEND_PORT = "8000"  # FastAPI backend Port
-BACKEND_URL = f"http://backend:{BACKEND_PORT}"  # FastAPI backend URL (service name in Docker Compose)
+BACKEND_URL = os.getenv("BACKEND_URL", f"http://backend:{BACKEND_PORT}")  # FastAPI backend URL (service name in Docker Compose)
 TITLE = "Jul25 B MLOPS Flooding"
 
 RESPONSE = {"csv": {"success": "CSV data uploaded and saved successfully."}}

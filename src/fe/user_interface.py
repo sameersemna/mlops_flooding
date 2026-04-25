@@ -52,8 +52,10 @@ def plot_abs_gw_history(df, choice,station_height=None):
         y_min = min(y_min, station_height)
         y_max = max(y_max, station_height)
 
+    mean_gwl = df["value"].mean()
+    mean_gwl_str = f"{mean_gwl:.2f} m" if not pd.isna(mean_gwl) else "N/A"
     fig = px.line(df, y="value", x=df["date"],
-                title=f"Groundwater History — Station {int(choice)}, Mean GWL = {df['value'].mean():.2f} m",)
+                title=f"Groundwater History — Station {int(choice)}, Mean GWL = {mean_gwl_str}",)
 
     # Set Y-axis range
     fig.update_yaxes(range=[y_min, y_max])
@@ -92,8 +94,8 @@ def create_obs_pred_fig(obs_df, pred_df, y_range=None, title="Observations vs Pr
 
     # CI shading (upper then lower, filled area)
     if "value_upper" in pred_df.columns and "value_lower" in pred_df.columns:
-        ci_upper = pred_df["value_upper"].fillna(pred_df["value"])
-        ci_lower = pred_df["value_lower"].fillna(pred_df["value"])
+        ci_upper = pred_df["value_upper"].fillna(pred_df["value"]).infer_objects(copy=False)
+        ci_lower = pred_df["value_lower"].fillna(pred_df["value"]).infer_objects(copy=False)
         fig.add_trace(
             go.Scatter(
                 x=pd.concat([pred_df["date"], pred_df["date"][::-1]]),
@@ -193,8 +195,8 @@ def plot_multiple_stations(obs_df, pred_df, points, start_date=None, end_date=No
 
         # CI shading
         if has_ci and not pred_station.empty:
-            ci_upper = pred_station["value_upper"].fillna(pred_station["value"]) - obs_mean
-            ci_lower = pred_station["value_lower"].fillna(pred_station["value"]) - obs_mean
+            ci_upper = pred_station["value_upper"].fillna(pred_station["value"]).infer_objects(copy=False) - obs_mean
+            ci_lower = pred_station["value_lower"].fillna(pred_station["value"]).infer_objects(copy=False) - obs_mean
             fig.add_trace(
                 go.Scatter(
                     x=pd.concat([pred_station["date"], pred_station["date"][::-1]]),
@@ -311,3 +313,58 @@ def create_risk_badge(risk_level: str, margin_m: float | None = None) -> str:
         f'<span style="background:{color};color:white;padding:4px 10px;'
         f'border-radius:8px;font-weight:bold;">{emoji} {label}{margin_str}</span>'
     )
+
+
+# ---------------------------------------------------------------------------
+# Feature importance chart
+# ---------------------------------------------------------------------------
+
+def create_feature_importance_fig(importances: list, station_id: int) -> "go.Figure":
+    """Return a horizontal bar chart of XGBoost feature importances.
+
+    Parameters
+    ----------
+    importances : list of dict
+        Each dict must have 'feature' (str) and 'importance' (float), sorted descending.
+    station_id : int
+        Used in the chart title.
+    """
+    if not importances:
+        return go.Figure()
+
+    features = [d["feature"] for d in importances]
+    values = [d["importance"] for d in importances]
+
+    # Map feature names to readable labels
+    _LABEL_MAP = {
+        "gw_lag_1": "GW lag 1d",
+        "gw_lag_2": "GW lag 2d",
+        "gw_lag_3": "GW lag 3d",
+        "gw_lag_4": "GW lag 4d",
+        "prcp_sum_14": "Precip 14d sum",
+        "prcp_sum_30": "Precip 30d sum",
+        "month": "Month (seasonality)",
+    }
+    labels = [_LABEL_MAP.get(f, f) for f in features]
+
+    fig = go.Figure(go.Bar(
+        x=values,
+        y=labels,
+        orientation="h",
+        marker=dict(
+            color=values,
+            colorscale="Blues",
+            showscale=False,
+        ),
+        text=[f"{v:.3f}" for v in values],
+        textposition="outside",
+    ))
+    fig.update_layout(
+        title=f"Feature Importance — Station {station_id}",
+        xaxis=dict(title="Mean importance (avg over 7-day horizon)"),
+        yaxis=dict(autorange="reversed"),
+        height=320,
+        margin=dict(l=140, r=40, t=50, b=40),
+    )
+    return fig
+
